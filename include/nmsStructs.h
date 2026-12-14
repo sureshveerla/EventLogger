@@ -95,6 +95,33 @@ typedef struct stnmstokavach {
 
 Q_DECLARE_METATYPE(stNMStoKavach);
 
+struct stLocoKavachPositionInfo
+{
+    quint16 usStartFrame;
+    quint8  ucMsgType;
+    quint16 usMsgLength;
+    quint16 usMsgSequence;
+    quint16 usStatKavachID;
+    quint16 usNMSID;
+    quint8  ucSystemVersion;
+
+    quint8  ucDay;
+    quint8  ucMonth;
+    quint8  ucYear;
+
+    quint8  ucHour;
+    quint8  ucMinute;
+    quint8  ucSecond;
+
+    quint8  ucStationActiveRadio;
+
+    QByteArray arrRadioPacket;
+    quint8 ucNoOfMASections;
+    QVector<quint16> vecRouteIDs;
+
+    quint32 uiCRC;
+};
+
 typedef struct staccessrequestpkt {
     quint16 usStartFrame;     // 0xAAAA
     quint8  ucMsgType;        // 0x11
@@ -165,123 +192,122 @@ typedef struct ststationrssimsg {
 } __attribute__((packed)) stStationRSSIMsg;
 Q_DECLARE_METATYPE(stStationRSSIMsg);
 
-typedef struct stStationaryKavachSysInfo {
-
+typedef struct stStationaryKavachSysInfo
+{
     // ---------------- Header ----------------
-    quint16 usStartFrame; // 0xAAAA
-    quint8  ucMsgType;  // 0x1A
-    quint16 usMsgLength;
-    quint16 usMsgSeq;
+    quint16 usStartFrame;           // 2 bytes
+    quint8  ucMsgType;              // 1 byte
+    quint16 usMsgLength;            // 2 bytes
+    quint16 usMsgSeq;               // 2 bytes
 
-    quint16 usStationKavachID;
-    quint16 usNMSID;
-    quint8  ucVersion;
+    quint16 usStationKavachID;      // 2 bytes
+    quint16 usNMSID;                // 2 bytes
+    quint8  ucVersion;              // 1 byte
 
     // ---------------- Date & Time ----------------
-    quint8  ucDate[3];
-    quint8  ucTime[3];
+    quint8 ucDate[3];               // 3 bytes
+    quint8 ucTime[3];               // 3 bytes
 
     // ---------------- System Status ----------------
-    quint8  ucSystemCPUStatus;
-    quint8  ucSystemHealth;
-    quint8  ucPowerSupplyDiag;
-    quint8  ucSystemComStatus;
-    quint8  ucTimeSyncStatus;
-
-    quint8  ucDIModuleBitmap;
+    quint8 ucSystemCPUStatus;
+    quint8 ucSystemHealth;
+    quint8 ucPowerSupplyDiag;
+    quint8 ucSystemComStatus;
+    quint8 ucDIModuleBitmap;
 
     // ================= DI1 =================
-    quint8  ucDI1_ModuleID;
-    quint8  ucDI1_SlotID;
-    quint8  ucDI1_ModuleStatus;
+    quint8 ucDI1_SlotID;
+    quint8 ucDI1_ModuleStatus;
     quint32 uiDI1_CH_Value_1_32;
     quint32 uiDI1_CH_Value_33_64;
     quint32 uiDI1_CH_OK_1_32;
     quint32 uiDI1_CH_OK_33_64;
 
     // ================= DI2 =================
-    quint8  ucDI2_ModuleID;
-    quint8  ucDI2_SlotID;
-    quint8  ucDI2_ModuleStatus;
+    quint8 ucDI2_SlotID;
+    quint8 ucDI2_ModuleStatus;
     quint32 uiDI2_CH_Value_1_32;
     quint32 uiDI2_CH_Value_33_64;
     quint32 uiDI2_CH_OK_1_32;
     quint32 uiDI2_CH_OK_33_64;
 
     // ================= DI3 =================
-    quint8  ucDI3_ModuleID;
-    quint8  ucDI3_SlotID;
-    quint8  ucDI3_ModuleStatus;
+    quint8 ucDI3_SlotID;
+    quint8 ucDI3_ModuleStatus;
     quint32 uiDI3_CH_Value_1_32;
     quint32 uiDI3_CH_Value_33_64;
     quint32 uiDI3_CH_OK_1_32;
     quint32 uiDI3_CH_OK_33_64;
 
     // ================= DI4 =================
-    quint8  ucDI4_ModuleID;
-    quint8  ucDI4_SlotID;
-    quint8  ucDI4_ModuleStatus;
+    quint8 ucDI4_SlotID;
+    quint8 ucDI4_ModuleStatus;
     quint32 uiDI4_CH_Value_1_32;
     quint32 uiDI4_CH_Value_33_64;
     quint32 uiDI4_CH_OK_1_32;
     quint32 uiDI4_CH_OK_33_64;
 
     // ================= DI5 =================
-    quint8  ucDI5_ModuleID;
-    quint8  ucDI5_SlotID;
-    quint8  ucDI5_ModuleStatus;
+    quint8 ucDI5_SlotID;
+    quint8 ucDI5_ModuleStatus;
     quint32 uiDI5_CH_Value_1_32;
     quint32 uiDI5_CH_Value_33_64;
     quint32 uiDI5_CH_OK_1_32;
     quint32 uiDI5_CH_OK_33_64;
 
     // ================= RIU1 =================
-    quint8  ucRIU1_ID;
-    quint8  ucRIU1_CPUStatus;
-    quint8  ucRIU1_SystemHealth;
-    quint8  ucRIU1_CommStatus;
-    quint32 uiRIU1_DI_State_1_32;
-    quint32 uiRIU1_DI_Error_1_32;
+    quint16 usRIU1_ID;
+    quint8 ucRIU1_CPUStatus;
+    quint8 ucRIU1_SystemHealth;
+    quint8 ucRIU1_CommStatus;
+    quint8 ucRIU1_DiagnosticStatus;
+    quint8 uiRIU1_DI_State_1_40[5];
+    quint8 uiRIU1_DI_Error_1_40[5];
 
     // ================= RIU2 =================
-    quint8  ucRIU2_ID;
-    quint8  ucRIU2_CPUStatus;
-    quint8  ucRIU2_SystemHealth;
-    quint8  ucRIU2_CommStatus;
-    quint32 uiRIU2_DI_State_1_32;
-    quint32 uiRIU2_DI_Error_1_32;
+    quint16 usRIU2_ID;
+    quint8 ucRIU2_CPUStatus;
+    quint8 ucRIU2_SystemHealth;
+    quint8 ucRIU2_CommStatus;
+    quint8 ucRIU2_DiagnosticStatus;
+    quint8 uiRIU2_DI_State_1_40[5];
+    quint8 uiRIU2_DI_Error_1_40[5];
 
     // ================= RIU3 =================
-    quint8  ucRIU3_ID;
-    quint8  ucRIU3_CPUStatus;
-    quint8  ucRIU3_SystemHealth;
-    quint8  ucRIU3_CommStatus;
-    quint32 uiRIU3_DI_State_1_32;
-    quint32 uiRIU3_DI_Error_1_32;
+    quint16 usRIU3_ID;
+    quint8 ucRIU3_CPUStatus;
+    quint8 ucRIU3_SystemHealth;
+    quint8 ucRIU3_CommStatus;
+    quint8 ucRIU3_DiagnosticStatus;
+    quint8 uiRIU3_DI_State_1_40[5];
+    quint8 uiRIU3_DI_Error_1_40[5];
 
     // ================= RIU4 =================
-    quint8  ucRIU4_ID;
-    quint8  ucRIU4_CPUStatus;
-    quint8  ucRIU4_SystemHealth;
-    quint8  ucRIU4_CommStatus;
-    quint32 uiRIU4_DI_State_1_32;
-    quint32 uiRIU4_DI_Error_1_32;
+    quint16 usRIU4_ID;
+    quint8 ucRIU4_CPUStatus;
+    quint8 ucRIU4_SystemHealth;
+    quint8 ucRIU4_CommStatus;
+    quint8 ucRIU4_DiagnosticStatus;
+    quint8 uiRIU4_DI_State_1_40[5];
+    quint8 uiRIU4_DI_Error_1_40[5];
 
     // ================= RIU5 =================
-    quint8  ucRIU5_ID;
-    quint8  ucRIU5_CPUStatus;
-    quint8  ucRIU5_SystemHealth;
-    quint8  ucRIU5_CommStatus;
-    quint32 uiRIU5_DI_State_1_32;
-    quint32 uiRIU5_DI_Error_1_32;
+    quint16 usRIU5_ID;
+    quint8 ucRIU5_CPUStatus;
+    quint8 ucRIU5_SystemHealth;
+    quint8 ucRIU5_CommStatus;
+    quint8 ucRIU5_DiagnosticStatus;
+    quint8 uiRIU5_DI_State_1_40[5];
+    quint8 uiRIU5_DI_Error_1_40[5];
 
     // ================= RIU6 =================
-    quint8  ucRIU6_ID;
-    quint8  ucRIU6_CPUStatus;
-    quint8  ucRIU6_SystemHealth;
-    quint8  ucRIU6_CommStatus;
-    quint32 uiRIU6_DI_State_1_32;
-    quint32 uiRIU6_DI_Error_1_32;
+    quint16 usRIU6_ID;
+    quint8 ucRIU6_CPUStatus;
+    quint8 ucRIU6_SystemHealth;
+    quint8 ucRIU6_CommStatus;
+    quint8 ucRIU6_DiagnosticStatus;
+    quint8 uiRIU6_DI_State_1_40[5];
+    quint8 uiRIU6_DI_Error_1_40[5];
 
     // ---------------- Communication Status ----------------
     quint8 ucSMOCIP_Comm_Status;
@@ -783,6 +809,130 @@ struct StationRegularHeader
     uint8_t  PKT_DIR;                    // 2 bits (00=unk,01=Nominal,10=Reverse)
     uint8_t  Padding;                   // 3bits
 };
+
+typedef struct stOnboardKavachRFIDTagMessage
+{
+    quint16 usStartFrame;              // 0xBBBB
+
+    quint8  ucMsgType;                 // 0x23
+    quint16 usMsgLength;               // Message Type to CRC (inclusive)
+
+    quint16 usMsgSeq;                  // Message Sequence
+    quint8  ucOnboardKavachID[3];      // Onboard KAVACH ID
+    quint8  ucSystemVersion;           // System Version
+
+    quint8  ucDate[3];                 // DD MM YY
+    quint8  ucTime[3];                 // HH MM SS
+
+    quint8  ucRFIDReaderID;            // RFID Reader ID
+    quint8  ucRFIDTagType;             // RFID Tag Type
+    quint8  ucRFIDTagValidityStatus;   // RFID Tag Validity Status
+
+    quint8  ucRFID_X_Page[8];          // RFID X Page (64-bit)
+    quint8  ucRFID_Y_Page[8];          // RFID Y Page (64-bit)
+
+    quint8  ucRFIDVersion;             // RFID Version
+    quint16 usRFIDUniqueID;            // RFID Unique ID
+    quint32 uiRFIDAbsoluteLocation;    // RFID Absolute Location
+
+    quint8  ucRFID_TIN_Nominal;        // RFID TIN Nominal
+    quint8  ucRFID_TIN_Reverse;        // RFID TIN Reverse
+    quint8  ucRFIDTagPlacement;        // RFID Tag Placement
+    quint8  ucRFIDTagDuplicate;        // RFID Tag Duplicate
+
+    quint8  ucRFIDEventExtensionVersion; // RFID Event Extension Version
+    quint8  ucExtensionDataLength;       // Extension Data Length
+
+    quint16 usRFIDEventMillisecond;    // RFID Event Millisecond
+    quint16 usTrainSpeedAtRFIDEvent;   // Train Speed at RFID Event
+
+    quint32 uiVCCalculatedAbsoluteLocation; // VC Calculated Absolute Location
+
+    quint16 usL_DoubtOverAtRFIDEvent;  // L_DOUBTOVER at RFID Event
+    quint16 usL_DoubtUnderAtRFIDEvent; // L_DOUBTUNDER at RFID Event
+
+    quint8  ucRFIDTagLinkingStatus;    // RFID Tag Linking Status
+    quint8  ucActiveTrainConfigNumber; // Active Train Configuration Number
+
+    quint32 uiCRC;                     // CRC-32 (Big Endian)
+
+} __attribute__((packed)) stOnboardKavachRFIDTagMessage;
+
+Q_DECLARE_METATYPE(stOnboardKavachRFIDTagMessage);
+
+struct stVCOperationalInfoMessage
+{
+    quint16 usStartFrame;
+    quint8  ucMsgType;
+    quint16 usMsgLength;
+    quint16 usMsgSeq;
+
+    quint8 ucOnboardKavachID[3];
+    quint8 ucSystemVersion;
+    quint8 ucDate[3];
+
+    quint16 usMilliseconds;
+    quint8 ucSeconds;
+    quint8 ucMinutes;
+    quint8 ucHours;
+
+    quint16 usTargetDistance;
+    quint8 ucBrakeApplied;
+    quint8 ucBrakeType;
+    quint8 ucTargetType;
+
+    quint8 ucPermissibleSpeed;
+    quint8 ucCurrentSpeed;
+    quint8 ucNextLowerSpeed;
+
+    quint32 uiAbsoluteLocation;
+    quint8 ucSectionSpeed;
+
+    quint8 ucOperatingMode;
+    quint8 ucHRegionMessageCount;
+
+    quint32 uiMovementAuthorityDistance;
+    quint8 ucRouteIndicator;
+    quint8 ucRouteStencil;
+    quint8 ucLineNumber;
+    quint8 ucSignalAspect;
+    quint8 ucSignalPostType;
+
+    quint32 uiApproachingSignalDistance;
+    quint8 ucSignalDirection;
+
+    quint32 uiDecelerationConstant;
+    quint32 uiTrainLength;
+
+    quint8 ucHRegionMessageID[2];
+
+    quint32 uiParameter1H;
+    quint32 uiParameter2H;
+    quint32 uiFaultNumber;
+
+    quint16 usTrainIDType;
+    quint32 uiParameter1I;
+
+    quint8 ucRadioCommunication;
+
+    quint16 usLastRFIDTagID;
+    quint8 ucRFIDDirection;
+    quint8 ucLastRFIDTagState;
+    quint8 ucSecondLastRFIDTagState;
+    quint8 ucThirdLastRFIDTagState;
+
+    quint32 uiDistanceFromRFIDTag;
+
+    quint8 ucBuzzerState;
+    quint8 ucStandbySpeed;
+    quint8 ucKRegionKeyStatus;
+    quint8 ucExtensionPresenceBitmap;
+
+    quint32 uiCRC;
+
+    QByteArray completePacket;
+};
+
 struct StationRegularFooter
 {
     // Footer

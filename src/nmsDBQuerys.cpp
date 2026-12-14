@@ -2551,128 +2551,376 @@ void nmsDBQuerys::SlotInsertDBStationRSSIMessage(stStationRSSIMsg stStnRSSI)
 
 void nmsDBQuerys::SlotInsertDBStatioKavachSysSts(stStationaryKavachSysInfo stStnKavchSysSts)
 {
-    QSqlQuery *pcQuery = new QSqlQuery(m_pcDB->Get());
+    QSqlQuery query(m_pcDB->Get());
 
-    QDateTime datetime = QDateTime::currentDateTime();
+    // -------------------------------------------------
+    // Convert 5-byte (40-bit) value into quint64
+    // Assumption: Most significant byte comes first.
+    // -------------------------------------------------
+    auto convert40Bit = [](const quint8 data[5]) -> quint64
+    {
+        quint64 value = 0;
 
-    QString strDate = datetime.date().toString("yyyy-MM-dd");
-    QString strTime = datetime.time().toString("hh:mm:ss");
+        for (int i = 0; i < 5; ++i)
+        {
+            value = (value << 8) | data[i];
+        }
 
-    QString strSOF  = QString("0x%1").arg(stStnKavchSysSts.usStartFrame,0,16).toUpper();
-    QString strType = QString("0x%1").arg(stStnKavchSysSts.ucMsgType,0,16).toUpper();
-    QString strCRC  = QString("0x%1").arg(stStnKavchSysSts.uiCRC,0,16).toUpper();
+        return value;
+    };
 
-    // Date & Time (packet)
-    QString strPktDate = QString("%1-%2-%3")
-                             .arg(stStnKavchSysSts.ucDate[0],2,10,QChar('0'))
-                             .arg(stStnKavchSysSts.ucDate[1],2,10,QChar('0'))
-                             .arg(stStnKavchSysSts.ucDate[2],2,10,QChar('0'));
+    // -------------------------------------------------
+    // Header
+    // -------------------------------------------------
+    QString strSOF = QString("0x%1")
+                         .arg(stStnKavchSysSts.usStartFrame, 4, 16, QChar('0'))
+                         .toUpper();
+
+    QString strType = QString("0x%1")
+                          .arg(stStnKavchSysSts.ucMsgType, 2, 16, QChar('0'))
+                          .toUpper();
+
+    QString strCRC = QString("0x%1")
+                         .arg(stStnKavchSysSts.uiCRC, 8, 16, QChar('0'))
+                         .toUpper();
+
+    // -------------------------------------------------
+    // Packet Date & Time
+    // ICD: DD/MM/YY and HH:MM:SS
+    // -------------------------------------------------
+    QString strPktDate = QString("%1/%2/%3")
+                             .arg(stStnKavchSysSts.ucDate[0], 2, 10, QChar('0'))
+                             .arg(stStnKavchSysSts.ucDate[1], 2, 10, QChar('0'))
+                             .arg(stStnKavchSysSts.ucDate[2], 2, 10, QChar('0'));
 
     QString strPktTime = QString("%1:%2:%3")
-                             .arg(stStnKavchSysSts.ucTime[0],2,10,QChar('0'))
-                             .arg(stStnKavchSysSts.ucTime[1],2,10,QChar('0'))
-                             .arg(stStnKavchSysSts.ucTime[2],2,10,QChar('0'));
+                             .arg(stStnKavchSysSts.ucTime[0], 2, 10, QChar('0'))
+                             .arg(stStnKavchSysSts.ucTime[1], 2, 10, QChar('0'))
+                             .arg(stStnKavchSysSts.ucTime[2], 2, 10, QChar('0'));
 
-    QString strQuery = QString(
-                           "INSERT INTO public.station_kavach_sysinfo("
-                           "\"SOF\",\"MSG_TYPE\",\"MSG_LEN\",\"MSG_SEQ\",\"STN_KAVACH_ID\",\"NMS_ID\",\"VERSION\","
-                           "\"PKT_DATE\",\"PKT_TIME\","
-                           "\"CPU_STATUS\",\"SYS_HEALTH\",\"PS_DIAG\",\"SYS_COM_STATUS\",\"TIME_SYNC\",\"DI_BITMAP\","
+    // -------------------------------------------------
+    // Database column names
+    // -------------------------------------------------
+    QStringList columns =
+        {
+            // Header (9)
+            "\"SOF\"", "\"MSG_TYPE\"", "\"MSG_LEN\"", "\"MSG_SEQ\"",
+            "\"STN_KAVACH_ID\"", "\"NMS_ID\"", "\"VERSION\"",
+            "\"PKT_DATE\"", "\"PKT_TIME\"",
 
-                           "\"DI1_MODULE_ID\",\"DI1_SLOT_ID\",\"DI1_STATUS\",\"DI1_VAL_1_32\",\"DI1_VAL_33_64\",\"DI1_OK_1_32\",\"DI1_OK_33_64\","
-                           "\"DI2_MODULE_ID\",\"DI2_SLOT_ID\",\"DI2_STATUS\",\"DI2_VAL_1_32\",\"DI2_VAL_33_64\",\"DI2_OK_1_32\",\"DI2_OK_33_64\","
-                           "\"DI3_MODULE_ID\",\"DI3_SLOT_ID\",\"DI3_STATUS\",\"DI3_VAL_1_32\",\"DI3_VAL_33_64\",\"DI3_OK_1_32\",\"DI3_OK_33_64\","
-                           "\"DI4_MODULE_ID\",\"DI4_SLOT_ID\",\"DI4_STATUS\",\"DI4_VAL_1_32\",\"DI4_VAL_33_64\",\"DI4_OK_1_32\",\"DI4_OK_33_64\","
-                           "\"DI5_MODULE_ID\",\"DI5_SLOT_ID\",\"DI5_STATUS\",\"DI5_VAL_1_32\",\"DI5_VAL_33_64\",\"DI5_OK_1_32\",\"DI5_OK_33_64\","
+            // System Status (5)
+            "\"CPU_STATUS\"", "\"SYS_HEALTH\"", "\"PS_DIAG\"",
+            "\"SYS_COM_STATUS\"", "\"DI_BITMAP\"",
 
-                           "\"RIU1_ID\",\"RIU1_CPU\",\"RIU1_HEALTH\",\"RIU1_COMM\",\"RIU1_STATE\",\"RIU1_ERROR\","
-                           "\"RIU2_ID\",\"RIU2_CPU\",\"RIU2_HEALTH\",\"RIU2_COMM\",\"RIU2_STATE\",\"RIU2_ERROR\","
-                           "\"RIU3_ID\",\"RIU3_CPU\",\"RIU3_HEALTH\",\"RIU3_COMM\",\"RIU3_STATE\",\"RIU3_ERROR\","
-                           "\"RIU4_ID\",\"RIU4_CPU\",\"RIU4_HEALTH\",\"RIU4_COMM\",\"RIU4_STATE\",\"RIU4_ERROR\","
-                           "\"RIU5_ID\",\"RIU5_CPU\",\"RIU5_HEALTH\",\"RIU5_COMM\",\"RIU5_STATE\",\"RIU5_ERROR\","
-                           "\"RIU6_ID\",\"RIU6_CPU\",\"RIU6_HEALTH\",\"RIU6_COMM\",\"RIU6_STATE\",\"RIU6_ERROR\","
+            // DI1
+            "\"DI1_SLOT_ID\"", "\"DI1_STATUS\"",
+            "\"DI1_VAL_1_32\"", "\"DI1_VAL_33_64\"",
+            "\"DI1_OK_1_32\"", "\"DI1_OK_33_64\"",
 
-                           "\"SMOCIP\",\"LTE\",\"UHF\",\"ADJ_LEFT\",\"ADJ_RIGHT\",\"NMS\",\"TSRMS\",\"KMS\",\"GNSS\",\"EVT_LOG\",\"EI\",\"VDU\","
-                           "\"CRC\") VALUES ("
+            // DI2
+            "\"DI2_SLOT_ID\"", "\"DI2_STATUS\"",
+            "\"DI2_VAL_1_32\"", "\"DI2_VAL_33_64\"",
+            "\"DI2_OK_1_32\"", "\"DI2_OK_33_64\"",
 
-                           "'%1','%2',%3,%4,%5,%6,%7,'%8','%9',"
-                           "%10,%11,%12,%13,%14,%15,"
+            // DI3
+            "\"DI3_SLOT_ID\"", "\"DI3_STATUS\"",
+            "\"DI3_VAL_1_32\"", "\"DI3_VAL_33_64\"",
+            "\"DI3_OK_1_32\"", "\"DI3_OK_33_64\"",
 
-                           "%16,%17,%18,%19,%20,%21,%22,"
-                           "%23,%24,%25,%26,%27,%28,%29,"
-                           "%30,%31,%32,%33,%34,%35,%36,"
-                           "%37,%38,%39,%40,%41,%42,%43,"
-                           "%44,%45,%46,%47,%48,%49,%50,"
+            // DI4
+            "\"DI4_SLOT_ID\"", "\"DI4_STATUS\"",
+            "\"DI4_VAL_1_32\"", "\"DI4_VAL_33_64\"",
+            "\"DI4_OK_1_32\"", "\"DI4_OK_33_64\"",
 
-                           "%51,%52,%53,%54,%55,%56,"
-                           "%57,%58,%59,%60,%61,%62,"
-                           "%63,%64,%65,%66,%67,%68,"
-                           "%69,%70,%71,%72,%73,%74,"
-                           "%75,%76,%77,%78,%79,%80,"
-                           "%81,%82,%83,%84,%85,%86,"
+            // DI5
+            "\"DI5_SLOT_ID\"", "\"DI5_STATUS\"",
+            "\"DI5_VAL_1_32\"", "\"DI5_VAL_33_64\"",
+            "\"DI5_OK_1_32\"", "\"DI5_OK_33_64\"",
 
-                           "%87,%88,%89,%90,%91,%92,%93,%94,%95,%96,%97,%98,"
-                           "'%99');")
+            // RIU1
+            "\"RIU1_ID\"", "\"RIU1_CPU\"", "\"RIU1_HEALTH\"",
+            "\"RIU1_COMM\"", "\"RIU1_DIAG\"",
+            "\"RIU1_STATE\"", "\"RIU1_ERROR\"",
 
-                           // Header
-                           .arg(strSOF).arg(strType).arg(stStnKavchSysSts.usMsgLength).arg(stStnKavchSysSts.usMsgSeq)
-                           .arg(stStnKavchSysSts.usStationKavachID).arg(stStnKavchSysSts.usNMSID).arg(stStnKavchSysSts.ucVersion)
-                           .arg(strPktDate).arg(strPktTime)
+            // RIU2
+            "\"RIU2_ID\"", "\"RIU2_CPU\"", "\"RIU2_HEALTH\"",
+            "\"RIU2_COMM\"", "\"RIU2_DIAG\"",
+            "\"RIU2_STATE\"", "\"RIU2_ERROR\"",
 
-                           // System
-                           .arg(stStnKavchSysSts.ucSystemCPUStatus).arg(stStnKavchSysSts.ucSystemHealth)
-                           .arg(stStnKavchSysSts.ucPowerSupplyDiag).arg(stStnKavchSysSts.ucSystemComStatus)
-                           .arg(stStnKavchSysSts.ucTimeSyncStatus).arg(stStnKavchSysSts.ucDIModuleBitmap)
+            // RIU3
+            "\"RIU3_ID\"", "\"RIU3_CPU\"", "\"RIU3_HEALTH\"",
+            "\"RIU3_COMM\"", "\"RIU3_DIAG\"",
+            "\"RIU3_STATE\"", "\"RIU3_ERROR\"",
 
-                           // DI1
-                           .arg(stStnKavchSysSts.ucDI1_ModuleID).arg(stStnKavchSysSts.ucDI1_SlotID).arg(stStnKavchSysSts.ucDI1_ModuleStatus)
-                           .arg(stStnKavchSysSts.uiDI1_CH_Value_1_32).arg(stStnKavchSysSts.uiDI1_CH_Value_33_64)
-                           .arg(stStnKavchSysSts.uiDI1_CH_OK_1_32).arg(stStnKavchSysSts.uiDI1_CH_OK_33_64)
+            // RIU4
+            "\"RIU4_ID\"", "\"RIU4_CPU\"", "\"RIU4_HEALTH\"",
+            "\"RIU4_COMM\"", "\"RIU4_DIAG\"",
+            "\"RIU4_STATE\"", "\"RIU4_ERROR\"",
 
-                           // DI2–DI5 (same pattern...)
-                           .arg(stStnKavchSysSts.ucDI2_ModuleID).arg(stStnKavchSysSts.ucDI2_SlotID).arg(stStnKavchSysSts.ucDI2_ModuleStatus)
-                           .arg(stStnKavchSysSts.uiDI2_CH_Value_1_32).arg(stStnKavchSysSts.uiDI2_CH_Value_33_64)
-                           .arg(stStnKavchSysSts.uiDI2_CH_OK_1_32).arg(stStnKavchSysSts.uiDI2_CH_OK_33_64)
+            // RIU5
+            "\"RIU5_ID\"", "\"RIU5_CPU\"", "\"RIU5_HEALTH\"",
+            "\"RIU5_COMM\"", "\"RIU5_DIAG\"",
+            "\"RIU5_STATE\"", "\"RIU5_ERROR\"",
 
-                           .arg(stStnKavchSysSts.ucDI3_ModuleID).arg(stStnKavchSysSts.ucDI3_SlotID).arg(stStnKavchSysSts.ucDI3_ModuleStatus)
-                           .arg(stStnKavchSysSts.uiDI3_CH_Value_1_32).arg(stStnKavchSysSts.uiDI3_CH_Value_33_64)
-                           .arg(stStnKavchSysSts.uiDI3_CH_OK_1_32).arg(stStnKavchSysSts.uiDI3_CH_OK_33_64)
+            // RIU6
+            "\"RIU6_ID\"", "\"RIU6_CPU\"", "\"RIU6_HEALTH\"",
+            "\"RIU6_COMM\"", "\"RIU6_DIAG\"",
+            "\"RIU6_STATE\"", "\"RIU6_ERROR\"",
 
-                           .arg(stStnKavchSysSts.ucDI4_ModuleID).arg(stStnKavchSysSts.ucDI4_SlotID).arg(stStnKavchSysSts.ucDI4_ModuleStatus)
-                           .arg(stStnKavchSysSts.uiDI4_CH_Value_1_32).arg(stStnKavchSysSts.uiDI4_CH_Value_33_64)
-                           .arg(stStnKavchSysSts.uiDI4_CH_OK_1_32).arg(stStnKavchSysSts.uiDI4_CH_OK_33_64)
+            // Communication Status (12)
+            "\"SMOCIP\"", "\"LTE\"", "\"UHF\"",
+            "\"ADJ_LEFT\"", "\"ADJ_RIGHT\"", "\"NMS\"",
+            "\"TSRMS\"", "\"KMS\"", "\"GNSS\"",
+            "\"EVT_LOG\"", "\"EI\"", "\"VDU\"",
 
-                           .arg(stStnKavchSysSts.ucDI5_ModuleID).arg(stStnKavchSysSts.ucDI5_SlotID).arg(stStnKavchSysSts.ucDI5_ModuleStatus)
-                           .arg(stStnKavchSysSts.uiDI5_CH_Value_1_32).arg(stStnKavchSysSts.uiDI5_CH_Value_33_64)
-                           .arg(stStnKavchSysSts.uiDI5_CH_OK_1_32).arg(stStnKavchSysSts.uiDI5_CH_OK_33_64)
+            // CRC
+            "\"CRC\""
+        };
 
-                           // RIU1–RIU6 (same pattern)
-                           .arg(stStnKavchSysSts.ucRIU1_ID).arg(stStnKavchSysSts.ucRIU1_CPUStatus).arg(stStnKavchSysSts.ucRIU1_SystemHealth)
-                           .arg(stStnKavchSysSts.ucRIU1_CommStatus).arg(stStnKavchSysSts.uiRIU1_DI_State_1_32).arg(stStnKavchSysSts.uiRIU1_DI_Error_1_32)
+    // -------------------------------------------------
+    // Values
+    // -------------------------------------------------
+    QVariantList values;
 
-                           .arg(stStnKavchSysSts.ucRIU2_ID).arg(stStnKavchSysSts.ucRIU2_CPUStatus).arg(stStnKavchSysSts.ucRIU2_SystemHealth)
-                           .arg(stStnKavchSysSts.ucRIU2_CommStatus).arg(stStnKavchSysSts.uiRIU2_DI_State_1_32).arg(stStnKavchSysSts.uiRIU2_DI_Error_1_32)
+    auto add = [&](const QVariant &value)
+    {
+        values.append(value);
+    };
 
-                           // (continue same for RIU3–RIU6…)
+    // Header
+    add(strSOF);
+    add(strType);
+    add(stStnKavchSysSts.usMsgLength);
+    add(stStnKavchSysSts.usMsgSeq);
+    add(stStnKavchSysSts.usStationKavachID);
+    add(stStnKavchSysSts.usNMSID);
+    add(stStnKavchSysSts.ucVersion);
+    add(strPktDate);
+    add(strPktTime);
 
-                           // Comm status
-                           .arg(stStnKavchSysSts.ucSMOCIP_Comm_Status).arg(stStnKavchSysSts.ucLTE_Comm_Status)
-                           .arg(stStnKavchSysSts.ucUHF_Comm_Status).arg(stStnKavchSysSts.ucAdjLeft_Comm_Status)
-                           .arg(stStnKavchSysSts.ucAdjRight_Comm_Status).arg(stStnKavchSysSts.ucNMS_Comm_Status)
-                           .arg(stStnKavchSysSts.ucTSRMS_Comm_Status).arg(stStnKavchSysSts.ucKMS_Comm_Status)
-                           .arg(stStnKavchSysSts.ucGNSS_Comm_Status).arg(stStnKavchSysSts.ucEventLogger_Comm_Status)
-                           .arg(stStnKavchSysSts.ucEI_Comm_Status).arg(stStnKavchSysSts.ucLocalVDU_Comm_Status)
+    // System Status
+    add(stStnKavchSysSts.ucSystemCPUStatus);
+    add(stStnKavchSysSts.ucSystemHealth);
+    add(stStnKavchSysSts.ucPowerSupplyDiag);
+    add(stStnKavchSysSts.ucSystemComStatus);
+    add(stStnKavchSysSts.ucDIModuleBitmap);
 
-                           .arg(strCRC);
+    // -------------------------------------------------
+    // DI1 to DI5
+    // -------------------------------------------------
 
-    bool bQryResult = pcQuery->exec(strQuery);
+    auto addDI = [&](quint8 slotID,
+                     quint8 moduleStatus,
+                     quint32 value1_32,
+                     quint32 value33_64,
+                     quint32 ok1_32,
+                     quint32 ok33_64)
+    {
+        add(slotID);
+        add(moduleStatus);
+        add(static_cast<qulonglong>(value1_32));
+        add(static_cast<qulonglong>(value33_64));
+        add(static_cast<qulonglong>(ok1_32));
+        add(static_cast<qulonglong>(ok33_64));
+    };
 
-    if(bQryResult)
+    // DI1
+    addDI(stStnKavchSysSts.ucDI1_SlotID,
+          stStnKavchSysSts.ucDI1_ModuleStatus,
+          stStnKavchSysSts.uiDI1_CH_Value_1_32,
+          stStnKavchSysSts.uiDI1_CH_Value_33_64,
+          stStnKavchSysSts.uiDI1_CH_OK_1_32,
+          stStnKavchSysSts.uiDI1_CH_OK_33_64);
+
+    // DI2
+    addDI(stStnKavchSysSts.ucDI2_SlotID,
+          stStnKavchSysSts.ucDI2_ModuleStatus,
+          stStnKavchSysSts.uiDI2_CH_Value_1_32,
+          stStnKavchSysSts.uiDI2_CH_Value_33_64,
+          stStnKavchSysSts.uiDI2_CH_OK_1_32,
+          stStnKavchSysSts.uiDI2_CH_OK_33_64);
+
+    // DI3
+    addDI(stStnKavchSysSts.ucDI3_SlotID,
+          stStnKavchSysSts.ucDI3_ModuleStatus,
+          stStnKavchSysSts.uiDI3_CH_Value_1_32,
+          stStnKavchSysSts.uiDI3_CH_Value_33_64,
+          stStnKavchSysSts.uiDI3_CH_OK_1_32,
+          stStnKavchSysSts.uiDI3_CH_OK_33_64);
+
+    // DI4
+    addDI(stStnKavchSysSts.ucDI4_SlotID,
+          stStnKavchSysSts.ucDI4_ModuleStatus,
+          stStnKavchSysSts.uiDI4_CH_Value_1_32,
+          stStnKavchSysSts.uiDI4_CH_Value_33_64,
+          stStnKavchSysSts.uiDI4_CH_OK_1_32,
+          stStnKavchSysSts.uiDI4_CH_OK_33_64);
+
+    // DI5
+    addDI(stStnKavchSysSts.ucDI5_SlotID,
+          stStnKavchSysSts.ucDI5_ModuleStatus,
+          stStnKavchSysSts.uiDI5_CH_Value_1_32,
+          stStnKavchSysSts.uiDI5_CH_Value_33_64,
+          stStnKavchSysSts.uiDI5_CH_OK_1_32,
+          stStnKavchSysSts.uiDI5_CH_OK_33_64);
+
+    // -------------------------------------------------
+    // RIU1 to RIU6
+    // -------------------------------------------------
+
+    auto addRIU = [&](quint16 id,
+                      quint8 cpu,
+                      quint8 health,
+                      quint8 comm,
+                      quint8 diagnostic,
+                      const quint8 state[5],
+                      const quint8 error[5])
+    {
+        add(id);
+        add(cpu);
+        add(health);
+        add(comm);
+        add(diagnostic);
+
+        add(QVariant::fromValue<qulonglong>(
+            convert40Bit(state)));
+
+        add(QVariant::fromValue<qulonglong>(
+            convert40Bit(error)));
+    };
+
+    // RIU1
+    addRIU(stStnKavchSysSts.usRIU1_ID,
+           stStnKavchSysSts.ucRIU1_CPUStatus,
+           stStnKavchSysSts.ucRIU1_SystemHealth,
+           stStnKavchSysSts.ucRIU1_CommStatus,
+           stStnKavchSysSts.ucRIU1_DiagnosticStatus,
+           stStnKavchSysSts.uiRIU1_DI_State_1_40,
+           stStnKavchSysSts.uiRIU1_DI_Error_1_40);
+
+    // RIU2
+    addRIU(stStnKavchSysSts.usRIU2_ID,
+           stStnKavchSysSts.ucRIU2_CPUStatus,
+           stStnKavchSysSts.ucRIU2_SystemHealth,
+           stStnKavchSysSts.ucRIU2_CommStatus,
+           stStnKavchSysSts.ucRIU2_DiagnosticStatus,
+           stStnKavchSysSts.uiRIU2_DI_State_1_40,
+           stStnKavchSysSts.uiRIU2_DI_Error_1_40);
+
+    // RIU3
+    addRIU(stStnKavchSysSts.usRIU3_ID,
+           stStnKavchSysSts.ucRIU3_CPUStatus,
+           stStnKavchSysSts.ucRIU3_SystemHealth,
+           stStnKavchSysSts.ucRIU3_CommStatus,
+           stStnKavchSysSts.ucRIU3_DiagnosticStatus,
+           stStnKavchSysSts.uiRIU3_DI_State_1_40,
+           stStnKavchSysSts.uiRIU3_DI_Error_1_40);
+
+    // RIU4
+    addRIU(stStnKavchSysSts.usRIU4_ID,
+           stStnKavchSysSts.ucRIU4_CPUStatus,
+           stStnKavchSysSts.ucRIU4_SystemHealth,
+           stStnKavchSysSts.ucRIU4_CommStatus,
+           stStnKavchSysSts.ucRIU4_DiagnosticStatus,
+           stStnKavchSysSts.uiRIU4_DI_State_1_40,
+           stStnKavchSysSts.uiRIU4_DI_Error_1_40);
+
+    // RIU5
+    addRIU(stStnKavchSysSts.usRIU5_ID,
+           stStnKavchSysSts.ucRIU5_CPUStatus,
+           stStnKavchSysSts.ucRIU5_SystemHealth,
+           stStnKavchSysSts.ucRIU5_CommStatus,
+           stStnKavchSysSts.ucRIU5_DiagnosticStatus,
+           stStnKavchSysSts.uiRIU5_DI_State_1_40,
+           stStnKavchSysSts.uiRIU5_DI_Error_1_40);
+
+    // RIU6
+    addRIU(stStnKavchSysSts.usRIU6_ID,
+           stStnKavchSysSts.ucRIU6_CPUStatus,
+           stStnKavchSysSts.ucRIU6_SystemHealth,
+           stStnKavchSysSts.ucRIU6_CommStatus,
+           stStnKavchSysSts.ucRIU6_DiagnosticStatus,
+           stStnKavchSysSts.uiRIU6_DI_State_1_40,
+           stStnKavchSysSts.uiRIU6_DI_Error_1_40);
+
+    // -------------------------------------------------
+    // Communication Status
+    // -------------------------------------------------
+    add(stStnKavchSysSts.ucSMOCIP_Comm_Status);
+    add(stStnKavchSysSts.ucLTE_Comm_Status);
+    add(stStnKavchSysSts.ucUHF_Comm_Status);
+    add(stStnKavchSysSts.ucAdjLeft_Comm_Status);
+    add(stStnKavchSysSts.ucAdjRight_Comm_Status);
+    add(stStnKavchSysSts.ucNMS_Comm_Status);
+    add(stStnKavchSysSts.ucTSRMS_Comm_Status);
+    add(stStnKavchSysSts.ucKMS_Comm_Status);
+    add(stStnKavchSysSts.ucGNSS_Comm_Status);
+    add(stStnKavchSysSts.ucEventLogger_Comm_Status);
+    add(stStnKavchSysSts.ucEI_Comm_Status);
+    add(stStnKavchSysSts.ucLocalVDU_Comm_Status);
+
+    // CRC
+    add(strCRC);
+
+    // -------------------------------------------------
+    // Validate column and value count
+    // -------------------------------------------------
+    if (columns.size() != values.size())
+    {
+        qCritical() << "0x1A DB column/value mismatch!"
+                    << "Columns:" << columns.size()
+                    << "Values:" << values.size();
+
+        return;
+    }
+
+    // -------------------------------------------------
+    // Prepare INSERT query
+    // -------------------------------------------------
+    QStringList placeholders;
+
+    for (int i = 0; i < values.size(); ++i)
+    {
+        placeholders.append("?");
+    }
+
+    QString strQuery =
+        "INSERT INTO public.station_kavach_sysinfo ("
+        + columns.join(",")
+        + ") VALUES ("
+        + placeholders.join(",")
+        + ")";
+
+    qDebug() << "Total Columns:" << columns.size();
+    qDebug() << "Total Values:" << values.size();
+
+    if (!query.prepare(strQuery))
+    {
+        qCritical() << "Query Prepare Failed:"
+                    << query.lastError().text();
+
+        return;
+    }
+
+    // Bind values using positional indexes
+    for (int i = 0; i < values.size(); ++i)
+    {
+        query.bindValue(i, values[i]);
+    }
+
+    // Execute prepared query
+    if (query.exec())
+    {
         qDebug() << "Station Kavach System Info inserted successfully";
+    }
     else
-        qDebug() << "DB Insert Failed:" << pcQuery->lastError().text();
+    {
+        qCritical() << "DB Insert Failed:"
+                    << query.lastError().text();
 
-    delete pcQuery;
+        qDebug() << "Failed Query:" << query.lastQuery();
+        qDebug() << "Executed Query:" << query.executedQuery();
+    }
 }
 
 void nmsDBQuerys::SlotInsertDBOnBoardEventMsg(stOnboardKavachEventMsg stOnBoardEvntMsg)
@@ -3684,6 +3932,406 @@ void nmsDBQuerys::SlotInsertDBFieldInputEventData(stFieldEventData stFldEvntData
     }
     delete pcQuery;
     pcQuery = NULL;
+}
+
+void nmsDBQuerys::SlotInsertDBOnboardKavachRFIDTagMessage(stOnboardKavachRFIDTagMessage stRFIDTagData)
+{
+    QSqlQuery *pcQuery = new QSqlQuery(m_pcDB->Get());
+
+    QDateTime datetime = QDateTime::currentDateTime();
+
+    QString strdate = datetime.date().toString("yyyy-MM-dd");
+    QString strtime = datetime.time().toString("hh:mm:ss");
+
+    QString strSOF = QString("0x%1")
+                         .arg(stRFIDTagData.usStartFrame, 0, 16)
+                         .toUpper();
+
+    QString strMsgType = QString("0x%1")
+                             .arg(stRFIDTagData.ucMsgType, 0, 16)
+                             .toUpper();
+
+    QString strCRC = QString("0x%1")
+                         .arg(stRFIDTagData.uiCRC, 8, 16, QChar('0'))
+                         .toUpper();
+
+    QString strOnboardKavachID =
+        QString("%1%2%3")
+            .arg(stRFIDTagData.ucOnboardKavachID[0], 2, 16, QChar('0'))
+            .arg(stRFIDTagData.ucOnboardKavachID[1], 2, 16, QChar('0'))
+            .arg(stRFIDTagData.ucOnboardKavachID[2], 2, 16, QChar('0'))
+            .toUpper();
+
+    QString strRFIDXPage =
+        QByteArray(reinterpret_cast<const char*>(
+                       stRFIDTagData.ucRFID_X_Page), 8).toHex().toUpper();
+
+    QString strRFIDYPage =
+        QByteArray(reinterpret_cast<const char*>(
+                       stRFIDTagData.ucRFID_Y_Page), 8).toHex().toUpper();
+
+    QString strRFIDAbsoluteLocation =
+        QString("0x%1").arg(stRFIDTagData.uiRFIDAbsoluteLocation, 8, 16,
+                            QChar('0')).toUpper();
+
+    QString strVCCalculatedAbsoluteLocation =
+        QString("0x%1").arg(stRFIDTagData.uiVCCalculatedAbsoluteLocation,
+                            8, 16, QChar('0')).toUpper();
+
+    QString strRFIDUniqueID =
+        QString("0x%1").arg(stRFIDTagData.usRFIDUniqueID, 4, 16,
+                            QChar('0')).toUpper();
+
+    QString strQuery =
+        QString("INSERT INTO public.onboardkavachrfidtagmessage("
+                "\"SOF\", \"MSG_TYPE\", \"MSG_LEN\", \"MSG_SEQ\", "
+                "\"ONBOARD_KAVACH_ID\", \"SYSTEM_VER\", "
+                "\"EVENT_DATE\", \"EVENT_TIME\", "
+                "\"RFID_READER_ID\", \"RFID_TAG_TYPE\", "
+                "\"RFID_TAG_VALIDITY_STATUS\", "
+                "\"RFID_X_PAGE\", \"RFID_Y_PAGE\", "
+                "\"RFID_VERSION\", \"RFID_UNIQUE_ID\", "
+                "\"RFID_ABSOLUTE_LOCATION\", "
+                "\"RFID_TIN_NOMINAL\", \"RFID_TIN_REVERSE\", "
+                "\"RFID_TAG_PLACEMENT\", \"RFID_TAG_DUPLICATE\", "
+                "\"RFID_EVENT_EXTENSION_VERSION\", \"EXTENSION_DATA_LENGTH\", "
+                "\"RFID_EVENT_MILLISECOND\", \"TRAIN_SPEED_AT_RFID_EVENT\", "
+                "\"VC_CALCULATED_ABSOLUTE_LOCATION\", "
+                "\"L_DOUBTOVER_AT_RFID_EVENT\", "
+                "\"L_DOUBTUNDER_AT_RFID_EVENT\", "
+                "\"RFID_TAG_LINKING_STATUS\", "
+                "\"ACTIVE_TRAIN_CONFIGURATION_NUMBER\", "
+                "\"RECEIVED_DATE\", \"RECEIVED_TIME\", \"CRC\") "
+                "VALUES ("
+                ":sof, :msgtype, :msglen, :msgseq, "
+                ":kavachid, :version, :eventdate, :eventtime, "
+                ":readerid, :tagtype, :validity, "
+                ":xpage, :ypage, :rfidversion, :uniqueid, "
+                ":abslocation, :tinnominal, :tinreverse, "
+                ":placement, :duplicate, :extensionversion, :extensionlength, "
+                ":eventmillisecond, :trainspeed, :vclocation, "
+                ":doubtover, :doubtunder, :linkingstatus, "
+                ":configuration, :receiveddate, :receivedtime, :crc)");
+
+    pcQuery->prepare(strQuery);
+
+    pcQuery->bindValue(":sof", strSOF);
+    pcQuery->bindValue(":msgtype", strMsgType);
+    pcQuery->bindValue(":msglen", stRFIDTagData.usMsgLength);
+    pcQuery->bindValue(":msgseq", stRFIDTagData.usMsgSeq);
+
+    pcQuery->bindValue(":kavachid", strOnboardKavachID);
+    pcQuery->bindValue(":version", stRFIDTagData.ucSystemVersion);
+
+    QString strEventDate =
+        QString("%1-%2-%3")
+            .arg(stRFIDTagData.ucDate[2], 2, 10, QChar('0'))
+            .arg(stRFIDTagData.ucDate[1], 2, 10, QChar('0'))
+            .arg(stRFIDTagData.ucDate[0], 2, 10, QChar('0'));
+
+    QString strEventTime =
+        QString("%1:%2:%3")
+            .arg(stRFIDTagData.ucTime[0], 2, 10, QChar('0'))
+            .arg(stRFIDTagData.ucTime[1], 2, 10, QChar('0'))
+            .arg(stRFIDTagData.ucTime[2], 2, 10, QChar('0'));
+
+    pcQuery->bindValue(":eventdate", strEventDate);
+    pcQuery->bindValue(":eventtime", strEventTime);
+
+    pcQuery->bindValue(":readerid", stRFIDTagData.ucRFIDReaderID);
+    pcQuery->bindValue(":tagtype", stRFIDTagData.ucRFIDTagType);
+    pcQuery->bindValue(":validity", stRFIDTagData.ucRFIDTagValidityStatus);
+
+    pcQuery->bindValue(":xpage", strRFIDXPage);
+    pcQuery->bindValue(":ypage", strRFIDYPage);
+
+    pcQuery->bindValue(":rfidversion", stRFIDTagData.ucRFIDVersion);
+    pcQuery->bindValue(":uniqueid", strRFIDUniqueID);
+
+    pcQuery->bindValue(":abslocation", strRFIDAbsoluteLocation);
+
+    pcQuery->bindValue(":tinnominal", stRFIDTagData.ucRFID_TIN_Nominal);
+    pcQuery->bindValue(":tinreverse", stRFIDTagData.ucRFID_TIN_Reverse);
+    pcQuery->bindValue(":placement", stRFIDTagData.ucRFIDTagPlacement);
+    pcQuery->bindValue(":duplicate", stRFIDTagData.ucRFIDTagDuplicate);
+
+    pcQuery->bindValue(":extensionversion",
+                       stRFIDTagData.ucRFIDEventExtensionVersion);
+
+    pcQuery->bindValue(":extensionlength",
+                       stRFIDTagData.ucExtensionDataLength);
+
+    pcQuery->bindValue(":eventmillisecond",
+                       stRFIDTagData.usRFIDEventMillisecond);
+
+    pcQuery->bindValue(":trainspeed",
+                       stRFIDTagData.usTrainSpeedAtRFIDEvent);
+
+    pcQuery->bindValue(":vclocation",
+                       strVCCalculatedAbsoluteLocation);
+
+    pcQuery->bindValue(":doubtover",
+                       stRFIDTagData.usL_DoubtOverAtRFIDEvent);
+
+    pcQuery->bindValue(":doubtunder",
+                       stRFIDTagData.usL_DoubtUnderAtRFIDEvent);
+
+    pcQuery->bindValue(":linkingstatus",
+                       stRFIDTagData.ucRFIDTagLinkingStatus);
+
+    pcQuery->bindValue(":configuration",
+                       stRFIDTagData.ucActiveTrainConfigNumber);
+
+    pcQuery->bindValue(":receiveddate", strdate);
+    pcQuery->bindValue(":receivedtime", strtime);
+    pcQuery->bindValue(":crc", strCRC);
+
+    bool bQryResult = pcQuery->exec();
+
+    if (bQryResult == true)
+    {
+        qDebug() << "Successfully inserted Onboard KAVACH RFID Tag Message into database";
+    }
+    else
+    {
+        qDebug() << "Failed to insert Onboard KAVACH RFID Tag Message into database";
+        qDebug() << "SQL Error:" << pcQuery->lastError().text();
+    }
+
+    delete pcQuery;
+    pcQuery = NULL;
+}
+
+void nmsDBQuerys::SlotInsertDBVCOperationalInfoMessage(stVCOperationalInfoMessage stVCData)
+{
+    QSqlQuery *pcQuery = new QSqlQuery(m_pcDB->Get());
+
+    QDateTime datetime = QDateTime::currentDateTime();
+
+    QString strSOF =
+        QString("0x%1")
+            .arg(stVCData.usStartFrame, 4, 16, QChar('0'))
+            .toUpper();
+
+    QString strMsgType =
+        QString("0x%1")
+            .arg(stVCData.ucMsgType, 2, 16, QChar('0'))
+            .toUpper();
+
+    QString strOnboardKavachID =
+        QString("%1%2%3")
+            .arg(stVCData.ucOnboardKavachID[0], 2, 16, QChar('0'))
+            .arg(stVCData.ucOnboardKavachID[1], 2, 16, QChar('0'))
+            .arg(stVCData.ucOnboardKavachID[2], 2, 16, QChar('0'))
+            .toUpper();
+
+    QString strCRC =
+        QString("0x%1")
+            .arg(stVCData.uiCRC, 8, 16, QChar('0'))
+            .toUpper();
+
+    QString strEventDate =
+        QString("%1-%2-%3")
+            .arg(2000 + stVCData.ucDate[2], 4, 10, QChar('0'))
+            .arg(stVCData.ucDate[1], 2, 10, QChar('0'))
+            .arg(stVCData.ucDate[0], 2, 10, QChar('0'));
+
+    QString strEventTime =
+        QString("%1:%2:%3")
+            .arg(stVCData.ucHours, 2, 10, QChar('0'))
+            .arg(stVCData.ucMinutes, 2, 10, QChar('0'))
+            .arg(stVCData.ucSeconds, 2, 10, QChar('0'));
+
+    QString strQuery =
+        QString("INSERT INTO public.vc_operational_info("
+                "\"SOF\", \"MSG_TYPE\", \"MSG_LEN\", \"MSG_SEQ\", "
+                "\"ONBOARD_KAVACH_ID\", \"SYSTEM_VER\", "
+                "\"EVENT_DATE\", \"EVENT_TIME\", "
+                "\"TIME_MILLISECOND\", "
+
+                "\"TARGET_DISTANCE\", \"BRAKE_APPLIED\", "
+                "\"BRAKE_TYPE\", \"TARGET_TYPE\", "
+
+                "\"PERMISSIBLE_SPEED\", \"CURRENT_SPEED\", "
+                "\"NEXT_LOWER_SPEED\", \"ABSOLUTE_LOCATION\", "
+                "\"SECTION_SPEED\", "
+
+                "\"OPERATING_MODE\", \"H_REGION_MESSAGE_COUNT\", "
+
+                "\"MOVEMENT_AUTHORITY_DISTANCE\", "
+                "\"ROUTE_INDICATOR\", \"ROUTE_STENCIL\", "
+                "\"LINE_NUMBER\", \"SIGNAL_ASPECT\", "
+                "\"SIGNAL_POST_TYPE\", "
+
+                "\"APPROACHING_SIGNAL_DISTANCE\", "
+                "\"SIGNAL_DIRECTION\", "
+                "\"DECELERATION_CONSTANT\", \"TRAIN_LENGTH\", "
+
+                "\"H_REGION_MESSAGE_ID\", "
+                "\"PARAMETER_1H\", \"PARAMETER_2H\", "
+                "\"FAULT_NUMBER\", \"TRAIN_ID_TYPE\", "
+                "\"PARAMETER_1I\", "
+
+                "\"RADIO_COMMUNICATION\", "
+
+                "\"LAST_RFID_TAG_ID\", \"RFID_DIRECTION\", "
+                "\"LAST_RFID_TAG_STATE\", "
+                "\"SECOND_LAST_RFID_TAG_STATE\", "
+                "\"THIRD_LAST_RFID_TAG_STATE\", "
+                "\"DISTANCE_FROM_RFID_TAG\", "
+
+                "\"BUZZER_STATE\", \"STANDBY_SPEED\", "
+                "\"K_REGION_KEY_STATUS\", "
+                "\"EXTENSION_PRESENCE_BITMAP\", "
+
+                "\"CRC\", \"RECEIVED_DATE\", \"RECEIVED_TIME\") "
+
+                "VALUES("
+                ":sof, :msgtype, :msglen, :msgseq, "
+                ":kavachid, :version, "
+                ":eventdate, :eventtime, :milliseconds, "
+
+                ":targetdistance, :brakeapplied, "
+                ":braketype, :targettype, "
+
+                ":permissiblespeed, :currentspeed, "
+                ":nextlowerspeed, :absolutelocation, "
+                ":sectionspeed, "
+
+                ":operatingmode, :hregioncount, "
+
+                ":madistance, :routeindicator, :routestencil, "
+                ":linenumber, :signalaspect, :signalposttype, "
+
+                ":approachingsignaldistance, "
+                ":signaldirection, "
+                ":decelerationconstant, :trainlength, "
+
+                ":hregionid, :parameter1h, :parameter2h, "
+                ":faultnumber, :trainidtype, :parameter1i, "
+
+                ":radiocommunication, "
+
+                ":lasttagid, :rfiddirection, :lasttagstate, "
+                ":secondlasttagstate, :thirdlasttagstate, "
+                ":distancefromtag, "
+
+                ":buzzerstate, :standbyspeed, "
+                ":kregionkeystatus, :extensionbitmap, "
+
+                ":crc, :receiveddate, :receivedtime)");
+
+    pcQuery->prepare(strQuery);
+
+    pcQuery->bindValue(":sof", strSOF);
+    pcQuery->bindValue(":msgtype", strMsgType);
+    pcQuery->bindValue(":msglen", stVCData.usMsgLength);
+    pcQuery->bindValue(":msgseq", stVCData.usMsgSeq);
+
+    pcQuery->bindValue(":kavachid", strOnboardKavachID);
+    pcQuery->bindValue(":version", stVCData.ucSystemVersion);
+
+    pcQuery->bindValue(":eventdate", strEventDate);
+    pcQuery->bindValue(":eventtime", strEventTime);
+    pcQuery->bindValue(":milliseconds", stVCData.usMilliseconds);
+
+    pcQuery->bindValue(":targetdistance", stVCData.usTargetDistance);
+    pcQuery->bindValue(":brakeapplied", stVCData.ucBrakeApplied);
+    pcQuery->bindValue(":braketype", stVCData.ucBrakeType);
+    pcQuery->bindValue(":targettype", stVCData.ucTargetType);
+
+    pcQuery->bindValue(":permissiblespeed", stVCData.ucPermissibleSpeed);
+    pcQuery->bindValue(":currentspeed", stVCData.ucCurrentSpeed);
+    pcQuery->bindValue(":nextlowerspeed", stVCData.ucNextLowerSpeed);
+
+    pcQuery->bindValue(":absolutelocation", stVCData.uiAbsoluteLocation);
+    pcQuery->bindValue(":sectionspeed", stVCData.ucSectionSpeed);
+
+    pcQuery->bindValue(":operatingmode", stVCData.ucOperatingMode);
+    pcQuery->bindValue(":hregioncount", stVCData.ucHRegionMessageCount);
+
+    pcQuery->bindValue(":madistance",
+                       stVCData.uiMovementAuthorityDistance);
+
+    pcQuery->bindValue(":routeindicator", stVCData.ucRouteIndicator);
+    pcQuery->bindValue(":routestencil", stVCData.ucRouteStencil);
+    pcQuery->bindValue(":linenumber", stVCData.ucLineNumber);
+    pcQuery->bindValue(":signalaspect", stVCData.ucSignalAspect);
+    pcQuery->bindValue(":signalposttype", stVCData.ucSignalPostType);
+
+    pcQuery->bindValue(":approachingsignaldistance",
+                       stVCData.uiApproachingSignalDistance);
+
+    pcQuery->bindValue(":signaldirection", stVCData.ucSignalDirection);
+
+    pcQuery->bindValue(":decelerationconstant",
+                       stVCData.uiDecelerationConstant);
+
+    pcQuery->bindValue(":trainlength", stVCData.uiTrainLength);
+
+    quint16 hRegionID =
+        (stVCData.ucHRegionMessageID[0] << 9) |
+        (stVCData.ucHRegionMessageID[1] << 2);
+
+    pcQuery->bindValue(":hregionid", hRegionID);
+
+    pcQuery->bindValue(":parameter1h", stVCData.uiParameter1H);
+    pcQuery->bindValue(":parameter2h", stVCData.uiParameter2H);
+    pcQuery->bindValue(":faultnumber", stVCData.uiFaultNumber);
+    pcQuery->bindValue(":trainidtype", stVCData.usTrainIDType);
+    pcQuery->bindValue(":parameter1i", stVCData.uiParameter1I);
+
+    pcQuery->bindValue(":radiocommunication",
+                       stVCData.ucRadioCommunication);
+
+    pcQuery->bindValue(":lasttagid", stVCData.usLastRFIDTagID);
+    pcQuery->bindValue(":rfiddirection", stVCData.ucRFIDDirection);
+    pcQuery->bindValue(":lasttagstate", stVCData.ucLastRFIDTagState);
+
+    pcQuery->bindValue(":secondlasttagstate",
+                       stVCData.ucSecondLastRFIDTagState);
+
+    pcQuery->bindValue(":thirdlasttagstate",
+                       stVCData.ucThirdLastRFIDTagState);
+
+    pcQuery->bindValue(":distancefromtag",
+                       stVCData.uiDistanceFromRFIDTag);
+
+    pcQuery->bindValue(":buzzerstate", stVCData.ucBuzzerState);
+    pcQuery->bindValue(":standbyspeed", stVCData.ucStandbySpeed);
+
+    pcQuery->bindValue(":kregionkeystatus",
+                       stVCData.ucKRegionKeyStatus);
+
+    pcQuery->bindValue(":extensionbitmap",
+                       stVCData.ucExtensionPresenceBitmap);
+
+    pcQuery->bindValue(":crc", strCRC);
+
+    pcQuery->bindValue(":receiveddate",
+                       datetime.date().toString("yyyy-MM-dd"));
+
+    pcQuery->bindValue(":receivedtime",
+                       datetime.time().toString("hh:mm:ss"));
+
+    bool bQryResult = pcQuery->exec();
+
+    if (bQryResult)
+    {
+        qDebug() << "[0x24] Successfully inserted VC Operational "
+                    "Information Message into database."
+                 << "Sequence:" << stVCData.usMsgSeq;
+    }
+    else
+    {
+        qDebug() << "[0x24] Failed to insert VC Operational "
+                    "Information Message into database.";
+
+        qDebug() << "SQL Error:" << pcQuery->lastError().text();
+    }
+
+    delete pcQuery;
+    pcQuery = nullptr;
 }
 
 void nmsDBQuerys::SlotInserttoDBFieldStatus(QString strFieldId, uint8_t ucStatus)

@@ -47,6 +47,11 @@ public:
     void ProcessOnBoardBrakeEventMsg(QByteArray datagram);
     void ProcessOnBoardHealthStsMsg(QByteArray datagram);
     void ProcessS2SPackets(QByteArray datagram);
+    void ProcessLocoKavachPositionInfo(QByteArray datagram);
+
+    void ProcessOnboardKavachRFIDTagMessage(QByteArray datagram);
+    void ProcessVCOperationalInfoMessage(QByteArray datagram);
+
 
     void InitGSMRelay();
 
@@ -60,7 +65,6 @@ private slots:
     void SlotNewFaultPacket(QHostAddress senderIP, quint16 senderPort,QByteArray datagram);
     void SlotPreviousFaultInfo();
     void SlottabChanged(int index);
-    void SlotUpadateSchematic(QHostAddress senderIP, quint16 senderPort,QByteArray datagram);
     void SlotStationNameAndID(QStringList strLstStationID, QStringList strLstStationNames, QString strDateTime, bool bStationSts);
     void SlotStationRegHeader(StationRegularHeader stStnRglrHPkt);
     void SlotStationconnStatus(QString strHostAddr, bool bStatus);
@@ -98,6 +102,7 @@ private slots:
 signals:
 
     void SigSendAckNMStoKavach(QHostAddress senderIP, quint16 senderPort,stNMStoKavach *pstAck);
+    void SigSendAckEVLtoKavach(QHostAddress senderIP, quint16 senderPort,stNMStoKavach *pstAck);
     void SigFaultPktInserttoDB(stKavachtoNMS *pstKavachtoNMS,QString strFaultsCode,QString strFaultMsg);
     void SigStnFaultPktInserttoDB(stStationFaults *pstStnFaults,QStringList strLstModuleID,
                                   QStringList strLstFaultCodeTyp,QStringList strFaultsCode,QStringList strFaultMsg);
@@ -170,6 +175,9 @@ signals:
     void SigStationisConnected(QString strStationName,bool bstatus);
     void SigVCOMPingStatus(bool bOk);
     void SigGPSFixStatus(bool bHasFix);
+    void SigInsertDBLocoKavachPositionInfo(stLocoKavachPositionInfo stLocoKavachPstInfo);
+    void SigInsertDBOnboardKavachRFIDTagMessage(stOnboardKavachRFIDTagMessage stRFIDTagData);
+    void SigInsertDBVCOperationalInfoMessage(stVCOperationalInfoMessage stVCOperationalInfoMessage);
 
 
 private:
@@ -324,6 +332,14 @@ private:
     void ForwardViaGSM(const QByteArray &datagram);
 
     bool SendViaNMSGSM(const QByteArray &datagram);
+
+    void SendAckEVLtoKavach(QHostAddress senderIP,
+                            quint16 senderPort,
+                            quint16 usMsgSeq,
+                            quint16 usNMSID,
+                            quint32 uiKavachID,
+                            quint8 ucKavachType,
+                            quint16 usStartFrame);
 
     void SendAckNMStoKavach(QHostAddress senderIP, quint16 senderPort);
     void SendAckNMStoSKavach(QHostAddress senderIP, quint16 senderPort);

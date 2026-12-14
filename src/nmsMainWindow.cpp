@@ -137,6 +137,28 @@ void nmsMainWindow::ProcessFieldInputmessage(QHostAddress senderIP, QByteArray d
     uint32_t recvCRC = qFromBigEndian<uint32_t>(reinterpret_cast<const uchar*>(datagram.constData() + offset));
 
 
+    quint32 uiKavachID =
+        static_cast<quint32>(stPktHdr.usStatKavachID);
+
+    quint8 ucKavachType = stPktHdr.ucMsgType;
+
+    if (stPktHdr.ucMsgType == 13)
+    {
+        ucKavachType = 33;
+    }
+
+    qDebug() << "[FieldInput] Sending ACK";
+
+    SendAckEVLtoKavach(
+        senderIP,
+        m_usStnSenderPort,       // Use the actual sender port for this packet
+        stPktHdr.usMsgSeq,
+        stPktHdr.usNMSID,
+        uiKavachID,
+        ucKavachType,
+        stPktHdr.usStartFrame);
+
+
     // Print each relay
     QTextStream write(&m_pcStationLogFile);
 
@@ -381,349 +403,1966 @@ void nmsMainWindow::ProcessFieldEventMessage(QByteArray datagram)
     emit SigInsertDBFieldInputEventData(stFldEvntData);
 }
 
+void nmsMainWindow::ProcessOnboardKavachRFIDTagMessage(QByteArray datagram)
+{
+    m_strLastPkt = NULL;
+    m_strLastPkt = "S -> Onboard KAVACH RFID Tag Message";
+
+    if (datagram.size() < sizeof(stOnboardKavachRFIDTagMessage))
+    {
+        qWarning() << "Datagram too small for Onboard KAVACH RFID Tag Message";
+        return;
+    }
+
+    stOnboardKavachRFIDTagMessage stRFIDTagData;
+
+    memcpy(&stRFIDTagData,
+           datagram.constData(),
+           sizeof(stOnboardKavachRFIDTagMessage));
+
+    // Convert multi-byte fields from Big Endian to Host Endian
+
+    stRFIDTagData.usStartFrame =
+        qFromBigEndian(stRFIDTagData.usStartFrame);
+
+    stRFIDTagData.usMsgLength =
+        qFromBigEndian(stRFIDTagData.usMsgLength);
+
+    stRFIDTagData.usMsgSeq =
+        qFromBigEndian(stRFIDTagData.usMsgSeq);
+
+    stRFIDTagData.usRFIDUniqueID =
+        qFromBigEndian(stRFIDTagData.usRFIDUniqueID);
+
+    stRFIDTagData.uiRFIDAbsoluteLocation =
+        qFromBigEndian(stRFIDTagData.uiRFIDAbsoluteLocation);
+
+    stRFIDTagData.usRFIDEventMillisecond =
+        qFromBigEndian(stRFIDTagData.usRFIDEventMillisecond);
+
+    stRFIDTagData.usTrainSpeedAtRFIDEvent =
+        qFromBigEndian(stRFIDTagData.usTrainSpeedAtRFIDEvent);
+
+    stRFIDTagData.uiVCCalculatedAbsoluteLocation =
+        qFromBigEndian(stRFIDTagData.uiVCCalculatedAbsoluteLocation);
+
+    stRFIDTagData.usL_DoubtOverAtRFIDEvent =
+        qFromBigEndian(stRFIDTagData.usL_DoubtOverAtRFIDEvent);
+
+    stRFIDTagData.usL_DoubtUnderAtRFIDEvent =
+        qFromBigEndian(stRFIDTagData.usL_DoubtUnderAtRFIDEvent);
+
+    stRFIDTagData.uiCRC =
+        qFromBigEndian(stRFIDTagData.uiCRC);
+
+    emit SigInsertDBOnboardKavachRFIDTagMessage(stRFIDTagData);
+}
+
+
+static quint16 ReadUInt16BE(const QByteArray &data, int offset)
+{
+    return (static_cast<quint16>(
+                static_cast<quint8>(data[offset])) << 8) |
+           static_cast<quint8>(data[offset + 1]);
+}
+
+static quint32 ReadUInt32BE(const QByteArray &data, int offset)
+{
+    return (static_cast<quint32>(
+                static_cast<quint8>(data[offset])) << 24) |
+           (static_cast<quint32>(
+                static_cast<quint8>(data[offset + 1])) << 16) |
+           (static_cast<quint32>(
+                static_cast<quint8>(data[offset + 2])) << 8) |
+           static_cast<quint8>(data[offset + 3]);
+}
+
+static quint64 ReadUInt48BE(const QByteArray &data, int offset)
+{
+    quint64 value = 0;
+
+    for (int i = 0; i < 6; ++i)
+    {
+        value = (value << 8) |
+                static_cast<quint8>(data[offset + i]);
+    }
+
+    return value;
+}
+
+static quint32 ExtractPacketBits(
+    const QByteArray &data,
+    int byteOffset,
+    int bitOffset,
+    int bitCount)
+{
+    quint32 result = 0;
+
+    for (int i = 0; i < bitCount; ++i)
+    {
+        int absoluteBit = bitOffset + i;
+
+        int byteIndex = byteOffset + (absoluteBit / 8);
+
+        int bitInByte = 7 - (absoluteBit % 8);
+
+        result <<= 1;
+
+        result |=
+            (static_cast<quint8>(data[byteIndex]) >> bitInByte) & 0x01;
+    }
+
+    return result;
+}
+
+void nmsMainWindow::ProcessVCOperationalInfoMessage(QByteArray datagram)
+{
+    const int COMMON_LENGTH = 81;
+    const int CRC_LENGTH = 4;
+
+    if (datagram.size() < COMMON_LENGTH + CRC_LENGTH)
+    {
+        qWarning() << "[0x24] Invalid packet size:"
+                   << datagram.size();
+        return;
+    }
+
+    // Field 1: SOF
+    quint16 sof = ReadUInt16BE(datagram, 0);
+
+    if (sof != 0xBBBB)
+    {
+        qWarning() << "[0x24] Invalid SOF";
+        return;
+    }
+
+    // Field 2: Message Type
+    quint8 msgType = static_cast<quint8>(datagram[2]);
+
+    if (msgType != 0x24)
+    {
+        qWarning() << "[0x24] Invalid Message Type:"
+                   << Qt::hex << msgType;
+        return;
+    }
+
+    // Field 3: Message Length
+    quint16 msgLength = ReadUInt16BE(datagram, 3);
+
+    if (msgLength + 2 != datagram.size())
+    {
+        qWarning() << "[0x24] Message length mismatch. "
+                   << "Declared:" << msgLength
+                   << "Received:" << datagram.size();
+
+        return;
+    }
+
+    stVCOperationalInfoMessage stData = {};
+
+    stData.usStartFrame = sof;
+    stData.ucMsgType = msgType;
+    stData.usMsgLength = msgLength;
+
+    // Field 4: Message Sequence
+    stData.usMsgSeq = ReadUInt16BE(datagram, 5);
+
+    // Field 5: Onboard KAVACH ID
+    for (int i = 0; i < 3; ++i)
+    {
+        stData.ucOnboardKavachID[i] =
+            static_cast<quint8>(datagram[7 + i]);
+    }
+
+    // Field 6: System Version
+    stData.ucSystemVersion =
+        static_cast<quint8>(datagram[10]);
+
+    // Field 7: Date - DD/MM/YY
+    for (int i = 0; i < 3; ++i)
+    {
+        stData.ucDate[i] =
+            static_cast<quint8>(datagram[11 + i]);
+    }
+
+    // Field 8: Time - 32-bit packed field
+    quint32 timeValue = ReadUInt32BE(datagram, 14);
+
+    stData.usMilliseconds =
+        ExtractPacketBits(datagram, 14, 0, 10);
+
+    stData.ucSeconds =
+        ExtractPacketBits(datagram, 14, 10, 6);
+
+    stData.ucMinutes =
+        ExtractPacketBits(datagram, 14, 16, 6);
+
+    stData.ucHours =
+        ExtractPacketBits(datagram, 14, 22, 5);
+
+    Q_UNUSED(timeValue);
+
+    // Field 9: Target / Brake Word - 24 bits
+    stData.usTargetDistance =
+        ExtractPacketBits(datagram, 18, 0, 11);
+
+    stData.ucBrakeApplied =
+        ExtractPacketBits(datagram, 18, 11, 1);
+
+    stData.ucBrakeType =
+        ExtractPacketBits(datagram, 18, 12, 3);
+
+    stData.ucTargetType =
+        ExtractPacketBits(datagram, 18, 15, 7);
+
+    // Field 10: Train Speed
+    stData.ucPermissibleSpeed =
+        static_cast<quint8>(datagram[21]);
+
+    stData.ucCurrentSpeed =
+        static_cast<quint8>(datagram[22]);
+
+    stData.ucNextLowerSpeed =
+        static_cast<quint8>(datagram[23]);
+
+    // Field 11: Absolute Location
+    stData.uiAbsoluteLocation =
+        ReadUInt32BE(datagram, 24);
+
+    // Field 12: Section Speed
+    stData.ucSectionSpeed =
+        static_cast<quint8>(datagram[28]);
+
+    // Field 13: Operating Mode / H-Region Message Control
+    stData.ucOperatingMode =
+        ExtractPacketBits(datagram, 29, 0, 4);
+
+    stData.ucHRegionMessageCount =
+        ExtractPacketBits(datagram, 29, 4, 2);
+
+    // Field 14: MA / Route / Rail Line / Signal Aspect
+    // 48-bit packed field
+    quint64 field14 = ReadUInt48BE(datagram, 30);
+
+    stData.uiMovementAuthorityDistance =
+        (field14 >> (48 - 17)) & 0x1FFFF;
+
+    stData.ucRouteIndicator =
+        (field14 >> (48 - 20)) & 0x07;
+
+    stData.ucRouteStencil =
+        (field14 >> (48 - 26)) & 0x3F;
+
+    stData.ucLineNumber =
+        (field14 >> (48 - 30)) & 0x0F;
+
+    stData.ucSignalAspect =
+        (field14 >> (48 - 35)) & 0x1F;
+
+    stData.ucSignalPostType =
+        (field14 >> (48 - 41)) & 0x3F;
+
+    // Field 15: Approaching Signal Distance
+    stData.uiApproachingSignalDistance =
+        ReadUInt32BE(datagram, 36);
+
+    // Field 16: Direction Information
+    stData.ucSignalDirection =
+        ExtractPacketBits(datagram, 40, 0, 4);
+
+    // Field 17: Deceleration Constant
+    stData.uiDecelerationConstant =
+        ReadUInt32BE(datagram, 41);
+
+    // Field 18: Train Length
+    stData.uiTrainLength =
+        ReadUInt32BE(datagram, 45);
+
+    // Field 19: H-Region Message ID
+    quint16 hRegionID = ReadUInt16BE(datagram, 49);
+
+    stData.ucHRegionMessageID[0] =
+        (hRegionID >> 9) & 0x7F;
+
+    stData.ucHRegionMessageID[1] =
+        (hRegionID >> 2) & 0x7F;
+
+    // Field 20: Parameter 1H
+    stData.uiParameter1H =
+        ReadUInt32BE(datagram, 51);
+
+    // Field 21: Parameter 2H
+    stData.uiParameter2H =
+        ReadUInt32BE(datagram, 55);
+
+    // Field 22: Fault Number
+    stData.uiFaultNumber =
+        ReadUInt32BE(datagram, 59);
+
+    // Field 23: Train ID Type
+    stData.usTrainIDType =
+        ReadUInt16BE(datagram, 63);
+
+    // Field 24: Parameter 1I
+    stData.uiParameter1I =
+        ReadUInt32BE(datagram, 65);
+
+    // Field 25: Radio Communication Indication
+    stData.ucRadioCommunication =
+        static_cast<quint8>(datagram[69]);
+
+    // Field 26: RFID Read Status
+    quint32 rfidStatus =
+        (static_cast<quint32>(
+             static_cast<quint8>(datagram[70])) << 16) |
+        (static_cast<quint32>(
+             static_cast<quint8>(datagram[71])) << 8) |
+        static_cast<quint8>(datagram[72]);
+
+    stData.usLastRFIDTagID =
+        (rfidStatus >> 8) & 0xFFFF;
+
+    stData.ucRFIDDirection =
+        (rfidStatus >> 6) & 0x03;
+
+    stData.ucLastRFIDTagState =
+        (rfidStatus >> 4) & 0x03;
+
+    stData.ucSecondLastRFIDTagState =
+        (rfidStatus >> 2) & 0x03;
+
+    stData.ucThirdLastRFIDTagState =
+        rfidStatus & 0x03;
+
+    // Field 27: Distance from RFID Tag
+    stData.uiDistanceFromRFIDTag =
+        ReadUInt32BE(datagram, 73);
+
+    // Field 28: Buzzer State
+    stData.ucBuzzerState =
+        static_cast<quint8>(datagram[77]);
+
+    // Field 29: Standby Speed
+    stData.ucStandbySpeed =
+        static_cast<quint8>(datagram[78]);
+
+    // Field 30: K-Region Key Status
+    stData.ucKRegionKeyStatus =
+        static_cast<quint8>(datagram[79]);
+
+    // Field 31: Extension Presence Bitmap
+    stData.ucExtensionPresenceBitmap =
+        static_cast<quint8>(datagram[80]);
+
+    // Validate and skip optional extension blocks.
+    const int blockLengths[7] =
+        {
+            24,  // A
+            7,   // B
+            24,  // C
+            64,  // D
+            8,   // E
+            5,   // F
+            75   // G
+        };
+
+    int expectedSize = COMMON_LENGTH;
+
+    for (int i = 0; i < 7; ++i)
+    {
+        if (stData.ucExtensionPresenceBitmap & (1 << i))
+        {
+            expectedSize += blockLengths[i];
+        }
+    }
+
+    expectedSize += CRC_LENGTH;
+
+    if (expectedSize != datagram.size())
+    {
+        qWarning() << "[0x24] Extension length mismatch."
+                   << "Expected:" << expectedSize
+                   << "Received:" << datagram.size()
+                   << "Bitmap:"
+                   << Qt::hex
+                   << stData.ucExtensionPresenceBitmap;
+
+        return;
+    }
+
+    // CRC is the final 4 bytes.
+    int crcOffset = datagram.size() - CRC_LENGTH;
+
+    stData.uiCRC =
+        ReadUInt32BE(datagram, crcOffset);
+
+    stData.completePacket = datagram;
+
+    // Emit decoded common fields for database insertion.
+    emit SigInsertDBVCOperationalInfoMessage(stData);
+
+    qDebug() << "[0x24] VC Operational Information received."
+             << "Sequence:" << stData.usMsgSeq
+             << "Location:" << stData.uiAbsoluteLocation
+             << "Speed:" << stData.ucCurrentSpeed
+             << "Extension Bitmap:"
+             << Qt::hex << stData.ucExtensionPresenceBitmap;
+}
+// void nmsMainWindow::ProcessAccessAuthorityPacket(QByteArray datagram)
+// {
+//     // =========================================================
+//     // 1. PACKET CONSTANTS
+//     // =========================================================
+
+//     constexpr int HEADER_SIZE = 21;
+//     constexpr int START_FRAME_SIZE = 2;
+//     constexpr int FIXED_MESSAGE_SIZE = 23;
+//     constexpr int OUTER_CRC_SIZE = 4;
+
+//     constexpr int ACCESS_AUTHORITY_BITS = 208;
+//     constexpr int ADDITIONAL_EMERGENCY_BITS = 104;
+//     constexpr int STATION_REGULAR_HEADER_BITS = 104;
+
+//     static_assert(sizeof(stAccessRequestPkt) == 25,
+//                   "Unexpected stAccessRequestPkt structure size");
+
+//     static_assert(offsetof(stAccessRequestPkt, uiCRC) == 21,
+//                   "Unexpected CRC offset");
+
+//     // =========================================================
+//     // 2. VALIDATE DATAGRAM
+//     // =========================================================
+
+//     if (datagram.size() < HEADER_SIZE + OUTER_CRC_SIZE)
+//     {
+//         qWarning() << "[NMS] Datagram too short:"
+//                    << datagram.size();
+//         return;
+//     }
+
+//     // =========================================================
+//     // 3. EXTRACT OUTER HEADER
+//     // =========================================================
+
+//     memcpy(&m_stHeader, datagram.constData(), HEADER_SIZE);
+
+//     m_stHeader.usStartFrame =
+//         qFromBigEndian(m_stHeader.usStartFrame);
+
+//     m_stHeader.usMsgLength =
+//         qFromBigEndian(m_stHeader.usMsgLength);
+
+//     m_stHeader.usMsgSeq =
+//         qFromBigEndian(m_stHeader.usMsgSeq);
+
+//     m_stHeader.usStatKavachID =
+//         qFromBigEndian(m_stHeader.usStatKavachID);
+
+//     m_stHeader.usNMSID =
+//         qFromBigEndian(m_stHeader.usNMSID);
+
+//     // =========================================================
+//     // 4. EXTRACT EMBEDDED RADIO PAYLOAD
+//     //
+//     // Header layout:
+//     // 0-1   : AA AA
+//     // 2-18  : Remaining outer header fields
+//     // 19-20 : A5 C3 (Radio SOF)
+//     // 21... : Embedded radio packet
+//     // Last 4 bytes: Outer CRC
+//     // =========================================================
+
+//     const int payloadLen =
+//         datagram.size() - HEADER_SIZE - OUTER_CRC_SIZE;
+
+//     QByteArray txBuffer =
+//         datagram.mid(HEADER_SIZE, payloadLen);
+
+//     // =========================================================
+//     // 5. EXTRACT OUTER CRC
+//     // =========================================================
+
+//     const uint32_t outerCRC =
+//         qFromBigEndian<uint32_t>(
+//             reinterpret_cast<const uchar*>(
+//                 datagram.constData() + datagram.size() - OUTER_CRC_SIZE
+//                 )
+//             );
+
+//     m_uicrc = outerCRC;
+
+//     m_stHeader.uiCRC = outerCRC;
+
+//     // =========================================================
+//     // 6. VALIDATE MESSAGE LENGTH
+//     //
+//     // ICD:
+//     // Total packet size = 25 + N
+//     // Message length    = 23 + N
+//     // Start frame       = 2 bytes (excluded)
+//     // Outer CRC         = included in 23 fixed bytes
+//     // =========================================================
+
+//     const int expectedMsgLength =
+//         FIXED_MESSAGE_SIZE + payloadLen;
+
+//     const int expectedDatagramSize =
+//         START_FRAME_SIZE + expectedMsgLength;
+
+//     if (m_stHeader.usMsgLength != expectedMsgLength)
+//     {
+//         qWarning() << "[NMS] Message Length Mismatch!"
+//                    << "Received:" << m_stHeader.usMsgLength
+//                    << "Expected:" << expectedMsgLength;
+//     }
+
+//     if (datagram.size() != expectedDatagramSize)
+//     {
+//         qWarning() << "[NMS] Datagram Size Mismatch!"
+//                    << "Received:" << datagram.size()
+//                    << "Expected:" << expectedDatagramSize;
+//     }
+
+//     // =========================================================
+//     // 7. DEBUG OUTER PACKET
+//     // =========================================================
+
+//     qDebug() << "\n========== NMS PACKET RECEIVED ==========";
+
+//     qDebug() << "Complete Structure Size:"
+//              << sizeof(stAccessRequestPkt);
+
+//     qDebug() << "Header Before Payload:"
+//              << HEADER_SIZE;
+
+//     qDebug() << "Embedded Radio Payload:"
+//              << payloadLen;
+
+//     qDebug() << "Outer CRC Size:"
+//              << OUTER_CRC_SIZE;
+
+//     qDebug() << "Message Length:"
+//              << m_stHeader.usMsgLength;
+
+//     qDebug() << "Expected Message Length:"
+//              << expectedMsgLength;
+
+//     qDebug() << "Total Datagram Size:"
+//              << datagram.size();
+
+//     qDebug() << "Outer CRC:"
+//              << QString("0x%1")
+//                     .arg(outerCRC, 8, 16, QChar('0'))
+//                     .toUpper();
+
+//     qDebug().noquote()
+//         << "Radio Payload:"
+//         << txBuffer.toHex(' ').toUpper();
+
+//     // =========================================================
+//     // 8. INITIALIZE DECODED FIELDS
+//     // =========================================================
+
+//     uint32_t pkt_type = 0;
+//     uint32_t pkt_length = 0;
+//     uint32_t frame_num = 0;
+
+//     uint32_t uiSrc_Stn_ILC_IBS_ID = 0;
+//     uint32_t uiSrc_STn_ILC_IBS_Ver = 0;
+//     uint32_t uiStn_ILC_IBS_Loc = 0;
+
+//     uint32_t uiDest_Loco_ID = 0;
+
+//     uint32_t uiAlotUpLinkFreq = 0;
+//     uint32_t uiAlotDownLinkFreq = 0;
+//     uint32_t uiAlotTDMA_Timeslots = 0;
+
+//     uint32_t uiStnRndNum = 0;
+//     uint32_t uiStn_TDMA = 0;
+
+//     uint32_t uiMACCode = 0;
+//     uint32_t uiGen_SOS_Call = 0;
+
+//     uint32_t uiPktCRC = 0;
+//     uint32_t uiPadding = 0;
+
+//     // Station-to-Onboard Regular fields
+//     uint32_t uiRefProfID = 0;
+//     uint32_t uiLastRefRFID = 0;
+//     uint32_t uiDistPktStart = 0;
+//     uint32_t uiPktDir = 0;
+//     uint32_t uiRegularPadding = 0;
+
+//     uint32_t crc = outerCRC;
+
+//     m_strLastPkt.clear();
+
+//     // =========================================================
+//     // 9. CONVERT RADIO PAYLOAD INTO BITS
+//     //
+//     // A5 C3 is already extracted in the outer header.
+//     // txBuffer starts with the radio packet PKT_TYPE.
+//     // =========================================================
+
+//     if (txBuffer.isEmpty())
+//     {
+//         qWarning() << "[NMS] Empty radio payload";
+//         return;
+//     }
+
+//     QVector<bool> bits;
+
+//     bits.reserve(txBuffer.size() * 8);
+
+//     // MSB-first bit extraction
+
+//     for (const auto &byte : txBuffer)
+//     {
+//         const quint8 ubyte =
+//             static_cast<quint8>(byte);
+
+//         for (int b = 7; b >= 0; --b)
+//         {
+//             bits.append((ubyte >> b) & 0x01);
+//         }
+//     }
+
+//     int idx = 0;  //tmp replaced 0
+
+//     // =========================================================
+//     // 10. EXTRACT PKT_TYPE
+//     // =========================================================
+
+//     if (bits.size() < 4)
+//     {
+//         qWarning() << "[Radio] Insufficient bits for PKT_TYPE";
+//         return;
+//     }
+
+
+//     pkt_type = ExtractBits(bits, idx, 4);
+
+//     qDebug() << "[Radio] PKT_TYPE:"
+//              << QString("0x%1")
+//                     .arg(pkt_type, 1, 16, QChar('0'))
+//                     .toUpper();
+
+//     // =========================================================
+//     // 11. ACCESS AUTHORITY PACKET - 1011 (0xB)
+//     // =========================================================
+
+//     if (pkt_type == enmAccessAuthorityPkt)
+//     {
+//         qDebug() << "[DEBUG] Initial idx:" << idx;
+//         qDebug() << "[DEBUG] PKT_TYPE:" << pkt_type;
+//         qDebug() << "[DEBUG] Radio payload first byte:"
+//                  << QString("0x%1")
+//                         .arg(static_cast<quint8>(txBuffer[0]), 2, 16, QChar('0'))
+//                         .toUpper();
+
+//         m_strLastPkt = "S -> Auth";
+
+//         if (bits.size() < ACCESS_AUTHORITY_BITS)
+//         {
+//             qWarning() << "[Access Authority] Insufficient packet bits:"
+//                        << bits.size();
+//             return;
+//         }
+
+//         pkt_length = ExtractBits(bits, idx, 7);
+//         frame_num = ExtractBits(bits, idx, 17);
+
+//         uiSrc_Stn_ILC_IBS_ID = ExtractBits(bits, idx, 16);
+//         uiSrc_STn_ILC_IBS_Ver = ExtractBits(bits, idx, 3);
+//         uiStn_ILC_IBS_Loc = ExtractBits(bits, idx, 23);
+
+//         uiDest_Loco_ID = ExtractBits(bits, idx, 20);
+
+//         uiAlotUpLinkFreq = ExtractBits(bits, idx, 12);
+//         uiAlotDownLinkFreq = ExtractBits(bits, idx, 12);
+
+//         uiAlotTDMA_Timeslots = ExtractBits(bits, idx, 7);
+
+//         uiStnRndNum = ExtractBits(bits, idx, 16);
+//         uiStn_TDMA = ExtractBits(bits, idx, 7);
+
+//         uiMACCode = ExtractBits(bits, idx, 32);
+//         uiPktCRC = ExtractBits(bits, idx, 32);
+
+//         qDebug() << "\n========== ACCESS AUTHORITY ==========";
+
+//         qDebug() << "PKT_TYPE:" << pkt_type;
+//         qDebug() << "PKT_LENGTH:" << pkt_length;
+//         qDebug() << "FRAME_NUM:" << frame_num;
+
+//         qDebug() << "SOURCE_STN_ILC_IBS_ID:"
+//                  << uiSrc_Stn_ILC_IBS_ID;
+
+//         qDebug() << "SOURCE_STN_ILC_IBS_VERSION:"
+//                  << uiSrc_STn_ILC_IBS_Ver;
+
+//         qDebug() << "STN_ILC_IBS_LOC:"
+//                  << uiStn_ILC_IBS_Loc;
+
+//         qDebug() << "DEST_LOCO_ID:"
+//                  << uiDest_Loco_ID;
+
+//         qDebug() << "UPLINK_FREQ:"
+//                  << uiAlotUpLinkFreq;
+
+//         qDebug() << "DOWNLINK_FREQ:"
+//                  << uiAlotDownLinkFreq;
+
+//         qDebug() << "TDMA_TIMESLOT:"
+//                  << uiAlotTDMA_Timeslots;
+
+//         qDebug() << "STN_RND_NUM:"
+//                  << uiStnRndNum;
+
+//         qDebug() << "STN_TDMA:"
+//                  << uiStn_TDMA;
+
+//         qDebug() << "MAC_CODE:"
+//                  << QString("0x%1")
+//                         .arg(uiMACCode, 8, 16, QChar('0'))
+//                         .toUpper();
+
+//         qDebug() << "PKT_CRC:"
+//                  << QString("0x%1")
+//                         .arg(uiPktCRC, 8, 16, QChar('0'))
+//                         .toUpper();
+
+//         emit SigAccessAuthorityPktInsertintoDB(
+//             m_stHeader,
+//             pkt_type,
+//             pkt_length,
+//             frame_num,
+//             uiSrc_Stn_ILC_IBS_ID,
+//             uiSrc_STn_ILC_IBS_Ver,
+//             uiStn_ILC_IBS_Loc,
+//             uiDest_Loco_ID,
+//             uiAlotUpLinkFreq,
+//             uiAlotDownLinkFreq,
+//             uiAlotTDMA_Timeslots,
+//             uiStnRndNum,
+//             uiStn_TDMA,
+//             uiMACCode,
+//             uiPktCRC,
+//             crc
+//             );
+//     }
+
+//     // =========================================================
+//     // 12. ADDITIONAL EMERGENCY PACKET - 1100 (0xC)
+//     // =========================================================
+
+//     else if (pkt_type == enmAdditionalEmergencyPkt)
+//     {
+//         m_strLastPkt = "S -> AddEmrgPkt";
+
+//         if (bits.size() < ADDITIONAL_EMERGENCY_BITS)
+//         {
+//             qWarning() << "[Additional Emergency] Insufficient packet bits:"
+//                        << bits.size();
+//             return;
+//         }
+
+//         pkt_length = ExtractBits(bits, idx, 7);
+//         frame_num = ExtractBits(bits, idx, 17);
+
+//         uiSrc_Stn_ILC_IBS_ID = ExtractBits(bits, idx, 16);
+//         uiSrc_STn_ILC_IBS_Ver = ExtractBits(bits, idx, 3);
+//         uiStn_ILC_IBS_Loc = ExtractBits(bits, idx, 23);
+
+//         uiGen_SOS_Call = ExtractBits(bits, idx, 1);
+//         uiPadding = ExtractBits(bits, idx, 1);
+
+//         uiPktCRC = ExtractBits(bits, idx, 32);
+
+//         qDebug() << "\n========== ADDITIONAL EMERGENCY ==========";
+
+//         qDebug() << "PKT_TYPE:" << pkt_type;
+//         qDebug() << "PKT_LENGTH:" << pkt_length;
+//         qDebug() << "FRAME_NUM:" << frame_num;
+
+//         qDebug() << "SOURCE_STN_ILC_IBS_ID:"
+//                  << uiSrc_Stn_ILC_IBS_ID;
+
+//         qDebug() << "SOURCE_STN_ILC_IBS_VERSION:"
+//                  << uiSrc_STn_ILC_IBS_Ver;
+
+//         qDebug() << "STN_ILC_IBS_LOC:"
+//                  << uiStn_ILC_IBS_Loc;
+
+//         qDebug() << "GEN_SOS_CALL:"
+//                  << uiGen_SOS_Call;
+
+//         qDebug() << "PADDING:" << uiPadding;
+
+//         qDebug() << "PKT_CRC:"
+//                  << QString("0x%1")
+//                         .arg(uiPktCRC, 8, 16, QChar('0'))
+//                         .toUpper();
+
+//         emit SigAdditionalEmergencyPktInsertintoDB(
+//             m_stHeader,
+//             pkt_type,
+//             pkt_length,
+//             frame_num,
+//             uiSrc_Stn_ILC_IBS_ID,
+//             uiSrc_STn_ILC_IBS_Ver,
+//             uiStn_ILC_IBS_Loc,
+//             uiGen_SOS_Call,
+//             crc
+//             );
+//     }
+
+//     // =========================================================
+//     // 13. STATION-TO-ONBOARD REGULAR PACKET - 1001 (0x9)
+//     //
+//     // ICD: 104 bits = 13 bytes
+//     // =========================================================
+
+//     else if (pkt_type == enmStnToOnBoardRegPkt)
+//     {
+//         m_strLastPkt = "S -> StnRegPkt";
+
+//             qDebug() << "[DEBUG] idx before decoding:" << idx;
+
+//         // PKT_TYPE was extracted starting at bit 8.
+//         // Continue decoding from the correct bit position.
+//         // idx = 12;
+
+//         pkt_length = ExtractBits(bits, idx, 10);
+
+//             qDebug() << "[DEBUG] idx after PKT_LENGTH:" << idx;
+//         frame_num = ExtractBits(bits, idx, 17);
+
+//             qDebug() << "[DEBUG] idx after FRAME_NUM:" << idx;
+
+//         uiSrc_Stn_ILC_IBS_ID = ExtractBits(bits, idx, 16);
+//         uiSrc_STn_ILC_IBS_Ver = ExtractBits(bits, idx, 3);
+
+//         uiDest_Loco_ID = ExtractBits(bits, idx, 20);
+
+//         uiRefProfID = ExtractBits(bits, idx, 4);
+//         uiLastRefRFID = ExtractBits(bits, idx, 10);
+//         uiDistPktStart = ExtractBits(bits, idx, 15);
+//         uiPktDir = ExtractBits(bits, idx, 2);
+//         uiRegularPadding = ExtractBits(bits, idx, 3);
+
+//         qDebug() << "PKT_TYPE:" << pkt_type;
+//         qDebug() << "PKT_LENGTH:" << pkt_length;
+//         qDebug() << "FRAME_NUM:" << frame_num;
+//         qDebug() << "SOURCE_STN_ILC_IBS_ID:" << uiSrc_Stn_ILC_IBS_ID;
+//         qDebug() << "SOURCE_STN_ILC_IBS_VERSION:" << uiSrc_STn_ILC_IBS_Ver;
+//         qDebug() << "DEST_LOCO_ID:" << uiDest_Loco_ID;
+//         qDebug() << "REF_PROF_ID:" << uiRefProfID;
+//         qDebug() << "LAST_REF_RFID:" << uiLastRefRFID;
+//         qDebug() << "DIST_PKT_START:" << uiDistPktStart;
+//         qDebug() << "PKT_DIR:" << uiPktDir;
+//         qDebug() << "PADDING:" << uiRegularPadding;
+//         qDebug() << "Decoded Bits:" << idx;
+//     }
+
+//     // =========================================================
+//     // 14. OTHER / UNKNOWN PACKET TYPES
+//     // =========================================================
+
+//     else
+//     {
+//         m_strLastPkt = "S -> Unknown Radio Packet";
+
+//         qWarning() << "[Radio] Unknown PKT_TYPE:"
+//                    << QString("0x%1")
+//                           .arg(pkt_type, 1, 16, QChar('0'))
+//                           .toUpper();
+
+//         qWarning() << "[Radio] First radio payload byte:"
+//                    << (txBuffer.isEmpty()
+//                            ? QString("EMPTY")
+//                            : QString("0x%1")
+//                                  .arg(static_cast<quint8>(txBuffer[0]),
+//                                       2, 16, QChar('0'))
+//                                  .toUpper());
+//     }
+
+//     // =========================================================
+//     // 15. STATION LOG FILE
+//     // =========================================================
+
+//     if (m_pcStationLogFile.isOpen())
+//     {
+//         QTextStream write(&m_pcStationLogFile);
+
+//         write << "\n========== NMS MESSAGE RECEIVED ==========\n";
+
+//         write << "StartFrame: "
+//               << QString("0x%1")
+//                      .arg(m_stHeader.usStartFrame, 4, 16, QChar('0'))
+//                      .toUpper() << "\n";
+
+//         write << "MsgType: "
+//               << QString("0x%1")
+//                      .arg(static_cast<int>(m_stHeader.ucMsgType),
+//                           2, 16, QChar('0'))
+//                      .toUpper() << "\n";
+
+//         write << "MsgLength: "
+//               << m_stHeader.usMsgLength << "\n";
+
+//         write << "MsgSeq: "
+//               << m_stHeader.usMsgSeq << "\n";
+
+//         write << "KavachID: "
+//               << m_stHeader.usStatKavachID << "\n";
+
+//         write << "NMSID: "
+//               << m_stHeader.usNMSID << "\n";
+
+//         write << "Radio Payload Length: "
+//               << payloadLen << "\n";
+
+//         write << "Radio Payload: "
+//               << txBuffer.toHex(' ').toUpper() << "\n";
+
+//         write << "PKT_TYPE: "
+//               << pkt_type << "\n";
+
+//         write << "PKT_LENGTH: "
+//               << pkt_length << "\n";
+
+//         write << "FRAME_NUM: "
+//               << frame_num << "\n";
+
+//         write << "SOURCE_STN_ILC_IBS_ID: "
+//               << uiSrc_Stn_ILC_IBS_ID << "\n";
+
+//         write << "SOURCE_STN_ILC_IBS_VERSION: "
+//               << uiSrc_STn_ILC_IBS_Ver << "\n";
+
+//         write << "DEST_LOCO_ID: "
+//               << uiDest_Loco_ID << "\n";
+
+//         write << "REF_PROF_ID: "
+//               << uiRefProfID << "\n";
+
+//         write << "LAST_REF_RFID: "
+//               << uiLastRefRFID << "\n";
+
+//         write << "DIST_PKT_START: "
+//               << uiDistPktStart << "\n";
+
+//         write << "PKT_DIR: "
+//               << uiPktDir << "\n";
+
+//         write << "PADDING: "
+//               << uiRegularPadding << "\n";
+
+//         write << "Outer CRC: "
+//               << QString("0x%1")
+//                      .arg(outerCRC, 8, 16, QChar('0'))
+//                      .toUpper() << "\n";
+
+//         write << "Last Packet: "
+//               << m_strLastPkt << "\n";
+
+//         write << "==========================================\n";
+
+//         write.flush();
+//     }
+//     else
+//     {
+//         qWarning() << "Station log file not open!";
+//     }
+
+//     qDebug() << "========== NMS PACKET PROCESSING COMPLETED ==========";
+// }
+
+
 void nmsMainWindow::ProcessAccessAuthorityPacket(QByteArray datagram)
 {
+    // =========================================================
+    // 1. PACKET CONSTANTS
+    // =========================================================
 
-    const int headerSize = sizeof(stAccessRequestPkt);
-    const int footerSize = 4;           // 4 bytes CRC
-    const int requiredBits = 208;       // Total bits required for decoding fields
-    const int requiredBytes = (requiredBits + 4) / 8;  // ceil(194 / 8) = 25 bytes
-    const int minPacketSize = headerSize + requiredBytes + footerSize;
+    constexpr int HEADER_SIZE = 21;
+    constexpr int START_FRAME_SIZE = 2;
+    constexpr int FIXED_MESSAGE_SIZE = 23;
+    constexpr int OUTER_CRC_SIZE = 4;
 
-    const int AddEmrgBits = 104;
-    const int AddEmrgBytes = (AddEmrgBits + 4) / 8;
-    const int AddEmrgPacketSize = headerSize + AddEmrgBytes + footerSize;
+    constexpr int ACCESS_AUTHORITY_BITS = 208;
+    constexpr int ADDITIONAL_EMERGENCY_BITS = 104;
+    constexpr int STATION_REGULAR_HEADER_BITS = 104;
 
-    if ((datagram.size() < headerSize + footerSize))
+    static_assert(sizeof(stAccessRequestPkt) == 25,
+                  "Unexpected stAccessRequestPkt structure size");
+
+    static_assert(offsetof(stAccessRequestPkt, uiCRC) == 21,
+                  "Unexpected CRC offset");
+
+    // =========================================================
+    // 2. VALIDATE DATAGRAM
+    // =========================================================
+
+    if (datagram.size() < HEADER_SIZE + OUTER_CRC_SIZE)
     {
-        qWarning() << "[Schematic] Datagram too short. Received:" << datagram.size()
-        << "Expected minimum:" << minPacketSize;
+        qWarning() << "[NMS] Datagram too short:" << datagram.size();
         return;
     }
 
-    memcpy(&m_stHeader, datagram.constData(), sizeof(m_stHeader));
+    // =========================================================
+    // 3. EXTRACT OUTER HEADER
+    // =========================================================
+
+    memcpy(&m_stHeader, datagram.constData(), HEADER_SIZE);
+
     m_stHeader.usStartFrame = qFromBigEndian(m_stHeader.usStartFrame);
-    m_stHeader.usMsgLength  = qFromBigEndian(m_stHeader.usMsgLength);
+    m_stHeader.usMsgLength = qFromBigEndian(m_stHeader.usMsgLength);
+    m_stHeader.usMsgSeq = qFromBigEndian(m_stHeader.usMsgSeq);
     m_stHeader.usStatKavachID = qFromBigEndian(m_stHeader.usStatKavachID);
-    m_stHeader.usNMSID      = qFromBigEndian(m_stHeader.usNMSID);
+    m_stHeader.usNMSID = qFromBigEndian(m_stHeader.usNMSID);
 
-    int offset = sizeof(stAccessRequestPkt);
-    int remaining = datagram.size() - offset;
-    if (remaining < (4))
+    // =========================================================
+    // 4. EXTRACT RADIO PAYLOAD
+    // =========================================================
+
+    const int payloadLen =
+        datagram.size() - HEADER_SIZE - OUTER_CRC_SIZE;
+
+    QByteArray txBuffer =
+        datagram.mid(HEADER_SIZE, payloadLen);
+
+    // =========================================================
+    // 5. EXTRACT OUTER CRC
+    // =========================================================
+
+    const uint32_t outerCRC =
+        qFromBigEndian<uint32_t>(
+            reinterpret_cast<const uchar*>(
+                datagram.constData() + datagram.size() - OUTER_CRC_SIZE
+                )
+            );
+
+    m_uicrc = outerCRC;
+    m_stHeader.uiCRC = outerCRC;
+
+    // =========================================================
+    // 6. VALIDATE MESSAGE LENGTH
+    // =========================================================
+
+    const int expectedMsgLength =
+        FIXED_MESSAGE_SIZE + payloadLen;
+
+    const int expectedDatagramSize =
+        START_FRAME_SIZE + expectedMsgLength;
+
+    if (m_stHeader.usMsgLength != expectedMsgLength)
     {
-        qWarning() << "Packet too short for footer";
-        return;
+        qWarning() << "[NMS] Message Length Mismatch!"
+                   << "Received:" << m_stHeader.usMsgLength
+                   << "Expected:" << expectedMsgLength;
     }
 
-    int txBufferLen = remaining - (4);  // subtract footer
+    if (datagram.size() != expectedDatagramSize)
+    {
+        qWarning() << "[NMS] Datagram Size Mismatch!"
+                   << "Received:" << datagram.size()
+                   << "Expected:" << expectedDatagramSize;
+    }
 
-    QByteArray txBuffer = datagram.mid(offset, txBufferLen);
-    offset += txBufferLen;
+    // =========================================================
+    // 7. DEBUG OUTER PACKET
+    // =========================================================
+
+    qDebug() << "\n========== NMS PACKET RECEIVED ==========";
+
+    qDebug() << "Complete Structure Size:" << sizeof(stAccessRequestPkt);
+    qDebug() << "Header Before Payload:" << HEADER_SIZE;
+    qDebug() << "Embedded Radio Payload:" << payloadLen;
+    qDebug() << "Outer CRC Size:" << OUTER_CRC_SIZE;
+    qDebug() << "Message Length:" << m_stHeader.usMsgLength;
+    qDebug() << "Expected Message Length:" << expectedMsgLength;
+    qDebug() << "Total Datagram Size:" << datagram.size();
+
+    qDebug() << "Outer CRC:"
+             << QString("0x%1")
+                    .arg(outerCRC, 8, 16, QChar('0'))
+                    .toUpper();
+
+    qDebug().noquote()
+        << "Radio Payload:"
+        << txBuffer.toHex(' ').toUpper();
+
+    // =========================================================
+    // 8. INITIALIZE DECODED FIELDS
+    // =========================================================
+
+    uint32_t pkt_type = 0;
+    uint32_t pkt_length = 0;
+    uint32_t frame_num = 0;
+
+    uint32_t uiSrc_Stn_ILC_IBS_ID = 0;
+    uint32_t uiSrc_STn_ILC_IBS_Ver = 0;
+    uint32_t uiStn_ILC_IBS_Loc = 0;
+
+    uint32_t uiDest_Loco_ID = 0;
+
+    uint32_t uiAlotUpLinkFreq = 0;
+    uint32_t uiAlotDownLinkFreq = 0;
+    uint32_t uiAlotTDMA_Timeslots = 0;
+
+    uint32_t uiStnRndNum = 0;
+    uint32_t uiStn_TDMA = 0;
+
+    uint32_t uiMACCode = 0;
+    uint32_t uiGen_SOS_Call = 0;
+
+    uint32_t uiPktCRC = 0;
+    uint32_t uiPadding = 0;
+
+    // Station Regular header fields
+    uint32_t uiRefProfID = 0;
+    uint32_t uiLastRefRFID = 0;
+    uint32_t uiDistPktStart = 0;
+    uint32_t uiPktDir = 0;
+    uint32_t uiRegularPadding = 0;
+
+    uint32_t crc = outerCRC;
+
+    m_strLastPkt.clear();
+
+    // =========================================================
+    // 9. CONVERT RADIO PAYLOAD INTO BITS
+    // MSB FIRST
+    // =========================================================
+
+    if (txBuffer.isEmpty())
+    {
+        qWarning() << "[NMS] Empty radio payload";
+        return;
+    }
 
     QVector<bool> bits;
+    bits.reserve(txBuffer.size() * 8);
+
     for (const auto &byte : txBuffer)
     {
-        quint8 ubyte = static_cast<quint8>(byte);
-        for (int b = 7; b >= 0; --b)
-            bits.append((ubyte >> b) & 0x01);
-    }
+        const quint8 ubyte = static_cast<quint8>(byte);
 
-    uint32_t crc = qFromBigEndian<uint32_t>(reinterpret_cast<const uchar *>(datagram.constData() + offset));
+        for (int b = 7; b >= 0; --b)
+        {
+            bits.append((ubyte >> b) & 0x01);
+        }
+    }
 
     int idx = 0;
 
-    uint32_t pkt_type             = ExtractBits(bits, idx, 4);
+    // =========================================================
+    // 10. EXTRACT PACKET TYPE
+    // =========================================================
 
-    uint32_t pkt_length = 0, frame_num = 0, uiSrc_Stn_ILC_IBS_ID = 0,
-        uiSrc_STn_ILC_IBS_Ver =0,uiStn_ILC_IBS_Loc = 0,
-        uiDest_Loco_ID = 0, uiAlotUpLinkFreq = 0, uiAlotDownLinkFreq = 0,
-        uiAlotTDMA_Timeslots = 0, uiStnRndNum = 0,
-        uiStn_TDMA = 0,uiMACCode =0, uiGen_SOS_Call = 0, uiPktCRC = 0;
-
-    if(pkt_type == enmAccessAuthorityPkt)
+    if (bits.size() < 4)
     {
-        m_strLastPkt = NULL;
-        m_strLastPkt = "S -> Auth";
-        pkt_length           = ExtractBits(bits, idx, 7);
-        frame_num            = ExtractBits(bits, idx, 17);
-        uiSrc_Stn_ILC_IBS_ID  = ExtractBits(bits, idx, 16);
-        uiSrc_STn_ILC_IBS_Ver  = ExtractBits(bits, idx, 3);
-        uiStn_ILC_IBS_Loc         = ExtractBits(bits, idx, 23);
-        uiDest_Loco_ID         = ExtractBits(bits, idx, 20);
-        uiAlotUpLinkFreq          = ExtractBits(bits, idx, 12);
-        uiAlotDownLinkFreq       = ExtractBits(bits, idx, 12);
-        uiAlotTDMA_Timeslots     = ExtractBits(bits, idx, 7);
-        uiStnRndNum            = ExtractBits(bits, idx, 16);
-        uiStn_TDMA = ExtractBits(bits, idx, 7);
-        uiMACCode        = ExtractBits(bits, idx, 32);
-        uiPktCRC         = ExtractBits(bits, idx, 32);
-
-        emit SigAccessAuthorityPktInsertintoDB(m_stHeader,pkt_type,pkt_length,frame_num,
-                                               uiSrc_Stn_ILC_IBS_ID,uiSrc_STn_ILC_IBS_Ver,
-                                               uiStn_ILC_IBS_Loc,uiDest_Loco_ID,uiAlotUpLinkFreq,
-                                               uiAlotDownLinkFreq,uiAlotTDMA_Timeslots,
-                                               uiStnRndNum,uiStn_TDMA,uiMACCode,uiPktCRC,crc);
+        qWarning() << "[Radio] Insufficient bits for PKT_TYPE";
+        return;
     }
-    else if(pkt_type == enmAdditionalEmergencyPkt)
+
+    pkt_type = ExtractBits(bits, idx, 4);
+
+    qDebug() << "[Radio] PKT_TYPE:"
+             << QString("0x%1")
+                    .arg(pkt_type, 1, 16, QChar('0'))
+                    .toUpper();
+
+    // =========================================================
+    // 11. ACCESS AUTHORITY PACKET - 1011 (0xB)
+    // EXISTING WORKING DECODER - PRESERVED
+    // =========================================================
+
+    if (pkt_type == enmAccessAuthorityPkt)
+    {
+        qDebug() << "[DEBUG] Initial idx:" << idx;
+
+        qDebug() << "[DEBUG] PKT_TYPE:" << pkt_type;
+
+        qDebug() << "[DEBUG] Radio payload first byte:"
+                 << QString("0x%1")
+                        .arg(static_cast<quint8>(txBuffer[0]), 2, 16, QChar('0'))
+                        .toUpper();
+
+        m_strLastPkt = "S -> Auth";
+
+        if (bits.size() < ACCESS_AUTHORITY_BITS)
+        {
+            qWarning() << "[Access Authority] Insufficient packet bits:"
+                       << bits.size();
+            return;
+        }
+
+        pkt_length = ExtractBits(bits, idx, 7);
+        frame_num = ExtractBits(bits, idx, 17);
+
+        uiSrc_Stn_ILC_IBS_ID = ExtractBits(bits, idx, 16);
+        uiSrc_STn_ILC_IBS_Ver = ExtractBits(bits, idx, 3);
+        uiStn_ILC_IBS_Loc = ExtractBits(bits, idx, 23);
+
+        uiDest_Loco_ID = ExtractBits(bits, idx, 20);
+
+        uiAlotUpLinkFreq = ExtractBits(bits, idx, 12);
+        uiAlotDownLinkFreq = ExtractBits(bits, idx, 12);
+
+        uiAlotTDMA_Timeslots = ExtractBits(bits, idx, 7);
+
+        uiStnRndNum = ExtractBits(bits, idx, 16);
+        uiStn_TDMA = ExtractBits(bits, idx, 7);
+
+        uiMACCode = ExtractBits(bits, idx, 32);
+        uiPktCRC = ExtractBits(bits, idx, 32);
+
+        qDebug() << "\n========== ACCESS AUTHORITY ==========";
+
+        qDebug() << "PKT_TYPE:" << pkt_type;
+        qDebug() << "PKT_LENGTH:" << pkt_length;
+        qDebug() << "FRAME_NUM:" << frame_num;
+
+        qDebug() << "SOURCE_STN_ILC_IBS_ID:" << uiSrc_Stn_ILC_IBS_ID;
+        qDebug() << "SOURCE_STN_ILC_IBS_VERSION:" << uiSrc_STn_ILC_IBS_Ver;
+        qDebug() << "STN_ILC_IBS_LOC:" << uiStn_ILC_IBS_Loc;
+        qDebug() << "DEST_LOCO_ID:" << uiDest_Loco_ID;
+
+        qDebug() << "UPLINK_FREQ:" << uiAlotUpLinkFreq;
+        qDebug() << "DOWNLINK_FREQ:" << uiAlotDownLinkFreq;
+        qDebug() << "TDMA_TIMESLOT:" << uiAlotTDMA_Timeslots;
+
+        qDebug() << "STN_RND_NUM:" << uiStnRndNum;
+        qDebug() << "STN_TDMA:" << uiStn_TDMA;
+
+        qDebug() << "MAC_CODE:"
+                 << QString("0x%1")
+                        .arg(uiMACCode, 8, 16, QChar('0'))
+                        .toUpper();
+
+        qDebug() << "PKT_CRC:"
+                 << QString("0x%1")
+                        .arg(uiPktCRC, 8, 16, QChar('0'))
+                        .toUpper();
+
+        emit SigAccessAuthorityPktInsertintoDB(
+            m_stHeader,
+            pkt_type,
+            pkt_length,
+            frame_num,
+            uiSrc_Stn_ILC_IBS_ID,
+            uiSrc_STn_ILC_IBS_Ver,
+            uiStn_ILC_IBS_Loc,
+            uiDest_Loco_ID,
+            uiAlotUpLinkFreq,
+            uiAlotDownLinkFreq,
+            uiAlotTDMA_Timeslots,
+            uiStnRndNum,
+            uiStn_TDMA,
+            uiMACCode,
+            uiPktCRC,
+            crc
+            );
+    }
+
+    // =========================================================
+    // 12. ADDITIONAL EMERGENCY PACKET - 1100 (0xC)
+    // EXISTING WORKING DECODER - PRESERVED
+    // =========================================================
+
+    else if (pkt_type == enmAdditionalEmergencyPkt)
     {
         m_strLastPkt = "S -> AddEmrgPkt";
 
-        qDebug() << "Emergency" << enmAdditionalEmergencyPkt;
+        if (bits.size() < ADDITIONAL_EMERGENCY_BITS)
+        {
+            qWarning() << "[Additional Emergency] Insufficient packet bits:"
+                       << bits.size();
+            return;
+        }
 
-        pkt_length           = ExtractBits(bits, idx, 7);
-        frame_num            = ExtractBits(bits, idx, 17);
-        uiSrc_Stn_ILC_IBS_ID  = ExtractBits(bits, idx, 16);
-        uiSrc_STn_ILC_IBS_Ver  = ExtractBits(bits, idx, 3);
-        uiStn_ILC_IBS_Loc         = ExtractBits(bits, idx, 23);
-        uiGen_SOS_Call         = ExtractBits(bits,idx, 1);
+        pkt_length = ExtractBits(bits, idx, 7);
+        frame_num = ExtractBits(bits, idx, 17);
 
-        emit SigAdditionalEmergencyPktInsertintoDB(m_stHeader,pkt_type,pkt_length,frame_num,
-                                                   uiSrc_Stn_ILC_IBS_ID,uiSrc_STn_ILC_IBS_Ver,
-                                                   uiStn_ILC_IBS_Loc,uiGen_SOS_Call,crc);
+        uiSrc_Stn_ILC_IBS_ID = ExtractBits(bits, idx, 16);
+        uiSrc_STn_ILC_IBS_Ver = ExtractBits(bits, idx, 3);
+        uiStn_ILC_IBS_Loc = ExtractBits(bits, idx, 23);
+
+        uiGen_SOS_Call = ExtractBits(bits, idx, 1);
+        uiPadding = ExtractBits(bits, idx, 1);
+
+        uiPktCRC = ExtractBits(bits, idx, 32);
+
+        qDebug() << "\n========== ADDITIONAL EMERGENCY ==========";
+
+        qDebug() << "PKT_TYPE:" << pkt_type;
+        qDebug() << "PKT_LENGTH:" << pkt_length;
+        qDebug() << "FRAME_NUM:" << frame_num;
+
+        qDebug() << "SOURCE_STN_ILC_IBS_ID:" << uiSrc_Stn_ILC_IBS_ID;
+        qDebug() << "SOURCE_STN_ILC_IBS_VERSION:" << uiSrc_STn_ILC_IBS_Ver;
+        qDebug() << "STN_ILC_IBS_LOC:" << uiStn_ILC_IBS_Loc;
+
+        qDebug() << "GEN_SOS_CALL:" << uiGen_SOS_Call;
+        qDebug() << "PADDING:" << uiPadding;
+
+        qDebug() << "PKT_CRC:"
+                 << QString("0x%1")
+                        .arg(uiPktCRC, 8, 16, QChar('0'))
+                        .toUpper();
+
+        emit SigAdditionalEmergencyPktInsertintoDB(
+            m_stHeader,
+            pkt_type,
+            pkt_length,
+            frame_num,
+            uiSrc_Stn_ILC_IBS_ID,
+            uiSrc_STn_ILC_IBS_Ver,
+            uiStn_ILC_IBS_Loc,
+            uiGen_SOS_Call,
+            crc
+            );
     }
-    else if(pkt_type = enmStnToOnBoardRegPkt)
+
+    // =========================================================
+    // 13. STATION-TO-ONBOARD REGULAR PACKET - 1001 (0x9)
+    // HEADER + MOVEMENT AUTHORITY SUBPACKET
+    // =========================================================
+
+    else if (pkt_type == enmStnToOnBoardRegPkt)
     {
         m_strLastPkt = "S -> StnRegPkt";
 
-        int payloadLen = datagram.size() - (headerSize + footerSize);
+        qDebug() << "\n========== STATION TO ONBOARD REGULAR ==========";
 
-        QByteArray payload = QByteArray::fromRawData(datagram.constData() + headerSize, payloadLen);
+        // -----------------------------------------------------
+        // 13.1 VALIDATE HEADER
+        // -----------------------------------------------------
 
-        // Example: read payload bytes one by one
-        for (int i = 0; i < payload.size(); ++i) {
-            quint8 byte = static_cast<quint8>(payload[i]);
-            qDebug().nospace() << "Byte[" << i << "]=" << QString::number(byte, 16).rightJustified(2, '0');
+        if (bits.size() < STATION_REGULAR_HEADER_BITS)
+        {
+            qWarning() << "[Station Regular] Insufficient header bits:"
+                       << bits.size();
+            return;
         }
-        m_pcKavachParseData->parseIncomingPacket(payload);
 
-        uint32_t uicrc = qFromBigEndian<uint32_t>(reinterpret_cast<const uchar *>(datagram.constData() + offset));
-        m_uicrc = uicrc;
+        // PKT_TYPE already extracted: idx = 4
+
+        pkt_length = ExtractBits(bits, idx, 10);
+        frame_num = ExtractBits(bits, idx, 17);
+
+        uiSrc_Stn_ILC_IBS_ID = ExtractBits(bits, idx, 16);
+        uiSrc_STn_ILC_IBS_Ver = ExtractBits(bits, idx, 3);
+
+        uiDest_Loco_ID = ExtractBits(bits, idx, 20);
+
+        uiRefProfID = ExtractBits(bits, idx, 4);
+        uiLastRefRFID = ExtractBits(bits, idx, 10);
+
+        uiDistPktStart = ExtractBits(bits, idx, 15);
+        uiPktDir = ExtractBits(bits, idx, 2);
+
+        uiRegularPadding = ExtractBits(bits, idx, 3);
+
+        qDebug() << "\n---------- REGULAR PACKET HEADER ----------";
+
+        qDebug() << "PKT_TYPE:" << pkt_type;
+        qDebug() << "PKT_LENGTH:" << pkt_length;
+        qDebug() << "FRAME_NUM:" << frame_num;
+
+        qDebug() << "SOURCE_STN_ILC_IBS_ID:"
+                 << uiSrc_Stn_ILC_IBS_ID;
+
+        qDebug() << "SOURCE_STN_ILC_IBS_VERSION:"
+                 << uiSrc_STn_ILC_IBS_Ver;
+
+        qDebug() << "DEST_LOCO_ID:" << uiDest_Loco_ID;
+        qDebug() << "REF_PROF_ID:" << uiRefProfID;
+        qDebug() << "LAST_REF_RFID:" << uiLastRefRFID;
+
+        // DIST_PKT_START is a signed 15-bit value
+        int32_t signedDistPktStart =
+            (uiDistPktStart & 0x4000)
+                ? static_cast<int32_t>(uiDistPktStart) - 0x8000
+                : static_cast<int32_t>(uiDistPktStart);
+
+        qDebug() << "DIST_PKT_START:" << signedDistPktStart;
+        qDebug() << "PKT_DIR:" << uiPktDir;
+        qDebug() << "PADDING:" << uiRegularPadding;
+
+        qDebug() << "Header Decoded Bits:" << idx;
+
+        // -----------------------------------------------------
+        // 13.2 VALIDATE COMPLETE RADIO PACKET LENGTH
+        //
+        // ICD:
+        // PKT_LENGTH = actual complete radio packet length - 1
+        // -----------------------------------------------------
+
+        const int radioPacketLengthBytes =
+            static_cast<int>(pkt_length) + 1;
+
+        const int radioPacketLengthBits =
+            radioPacketLengthBytes * 8;
+
+        qDebug() << "\n---------- RADIO PACKET LENGTH ----------";
+
+        qDebug() << "Encoded PKT_LENGTH:" << pkt_length;
+        qDebug() << "Expected Radio Packet Bytes:"
+                 << radioPacketLengthBytes;
+
+        qDebug() << "Available Radio Payload Bytes:"
+                 << txBuffer.size();
+
+        qDebug() << "Available Radio Payload Bits:"
+                 << bits.size();
+
+        if (radioPacketLengthBits > bits.size())
+        {
+            qWarning() << "[Station Regular] Declared radio packet length"
+                       << "exceeds available payload!";
+        }
+
+        const int packetEndBit =
+            qMin(radioPacketLengthBits, bits.size());
+
+        // -----------------------------------------------------
+        // 13.3 CHECK SUBPACKET START
+        // -----------------------------------------------------
+
+        qDebug() << "\n---------- SUBPACKET DECODING ----------";
+
+        qDebug() << "Current Bit Index:" << idx;
+        qDebug() << "Remaining Bits:" << packetEndBit - idx;
+
+        if (idx + 11 > packetEndBit)
+        {
+            qWarning() << "[Station Regular] No complete subpacket header available.";
+        }
+        else
+        {
+            // -------------------------------------------------
+            // 13.4 SUBPACKET HEADER
+            //
+            // SUB_PKT_TYPE   = 4 bits
+            // SUB_PKT_LENGTH = 7 bits
+            // -------------------------------------------------
+
+            const int subPktStartBit = idx;
+
+            uint32_t subPktType =
+                ExtractBits(bits, idx, 4);
+
+            uint32_t subPktLengthRaw =
+                ExtractBits(bits, idx, 7);
+
+            // 7-bit length represents 1-128 bytes.
+            // Encoded zero represents 128 bytes.
+            const int subPktLengthBytes =
+                (subPktLengthRaw == 0)
+                    ? 128
+                    : static_cast<int>(subPktLengthRaw);
+
+            const int subPktEndBit =
+                subPktStartBit + (subPktLengthBytes * 8);
+
+            qDebug() << "\n---------- SUBPACKET HEADER ----------";
+
+            qDebug() << "SUB_PKT_TYPE:" << subPktType;
+            qDebug() << "SUB_PKT_LENGTH_RAW:" << subPktLengthRaw;
+            qDebug() << "SUB_PKT_LENGTH_BYTES:" << subPktLengthBytes;
+
+            qDebug() << "SUBPACKET START BIT:" << subPktStartBit;
+            qDebug() << "SUBPACKET END BIT:" << subPktEndBit;
+
+            if (subPktEndBit > packetEndBit)
+            {
+                qWarning() << "[Station Regular] Subpacket exceeds"
+                           << "declared radio packet boundary.";
+
+                qWarning() << "Subpacket End:" << subPktEndBit;
+                qWarning() << "Radio Packet End:" << packetEndBit;
+            }
+            else if (subPktLengthBytes < 2)
+            {
+                qWarning() << "[Station Regular] Invalid subpacket length:"
+                           << subPktLengthBytes;
+            }
+            else if (subPktType == 0)
+            {
+                // =============================================
+                // 13.5 MOVEMENT AUTHORITY SUBPACKET
+                // SUB_PKT_TYPE = 0000
+                // =============================================
+
+                qDebug() << "\n========== MOVEMENT AUTHORITY ==========";
+
+                bool maDecodeOK = true;
+
+                // -------------------------------------------------
+                // SAFE BIT READER
+                // -------------------------------------------------
+
+                auto readMAField =
+                    [&](const QString &fieldName,
+                        int bitCount) -> uint32_t
+                {
+                    if (!maDecodeOK)
+                        return 0;
+
+                    if (bitCount <= 0 || bitCount > 32)
+                    {
+                        qWarning() << "[MA] Invalid field width:"
+                                   << fieldName << bitCount;
+
+                        maDecodeOK = false;
+                        return 0;
+                    }
+
+                    if (idx + bitCount > subPktEndBit ||
+                        idx + bitCount > bits.size())
+                    {
+                        qWarning() << "[MA] Field exceeds subpacket boundary:"
+                                   << fieldName;
+
+                        qWarning() << "Current Index:" << idx;
+                        qWarning() << "Required Bits:" << bitCount;
+                        qWarning() << "Subpacket End:" << subPktEndBit;
+
+                        maDecodeOK = false;
+                        return 0;
+                    }
+
+                    uint32_t value =
+                        ExtractBits(bits, idx, bitCount);
+
+                    qDebug() << "[MA]" << fieldName
+                             << "=" << value
+                             << "(" << bitCount << "bits )";
+
+                    return value;
+                };
+
+                // -------------------------------------------------
+                // MA FIELD DECODING
+                // -------------------------------------------------
+
+                uint32_t maFrameOffset = 0;
+                uint32_t maDestLocoSOS = 0;
+                uint32_t maTrainSectionType = 0;
+
+                uint32_t maCurSigInfo = 0;
+                uint32_t maCurSigAspect = 0;
+                uint32_t maNextSigAspect = 0;
+
+                uint32_t maApprSigDist = 0;
+                uint32_t maAuthorityType = 0;
+                uint32_t maAuthorizedSpeed = 0;
+
+                uint32_t maWRTSignal = 0;
+                uint32_t maReqShortenMA = 0;
+                uint32_t maNewMA = 0;
+
+                uint32_t maTrainLengthInfoStatus = 0;
+                uint32_t maTrainLengthInfoType = 0;
+                uint32_t maRefFrameNumTLM = 0;
+                uint32_t maRefOffsetIntTLM = 0;
+
+                uint32_t maNextStationComm = 0;
+                uint32_t maApprStationILCIBSID = 0;
+
+                // -------------------------------------------------
+                // A. FIXED FIELDS
+                // -------------------------------------------------
+
+                maFrameOffset =
+                    readMAField("FRAME_OFFSET", 4);
+
+                maDestLocoSOS =
+                    readMAField("DEST_LOCO_SOS", 4);
+
+                maTrainSectionType =
+                    readMAField("TRAIN_SECTION_TYPE", 2);
+
+                maCurSigInfo =
+                    readMAField("CUR_SIG_INFO", 17);
+
+                maCurSigAspect =
+                    readMAField("CUR_SIG_ASPECT", 6);
+
+                maNextSigAspect =
+                    readMAField("NEXT_SIG_ASPECT", 6);
+
+                maApprSigDist =
+                    readMAField("APPR_SIG_DIST", 15);
+
+                maAuthorityType =
+                    readMAField("AUTHORITY_TYPE", 2);
+
+                // -------------------------------------------------
+                // B. AUTHORIZED_SPEED
+                //
+                // Present only when AUTHORITY_TYPE = 01
+                // -------------------------------------------------
+
+                if (maDecodeOK)
+                {
+                    if (maAuthorityType == 1)
+                    {
+                        maAuthorizedSpeed =
+                            readMAField("AUTHORIZED_SPEED", 6);
+                    }
+                    else
+                    {
+                        qDebug() << "[MA] AUTHORIZED_SPEED absent."
+                                 << "AUTHORITY_TYPE:"
+                                 << maAuthorityType;
+                    }
+                }
+
+                // -------------------------------------------------
+                // C. MA_W_R_T_SIG
+                // -------------------------------------------------
+
+                maWRTSignal =
+                    readMAField("MA_W_R_T_SIG", 16);
+
+                // -------------------------------------------------
+                // D. REQ_SHORTEN_MA
+                // -------------------------------------------------
+
+                maReqShortenMA =
+                    readMAField("REQ_SHORTEN_MA", 1);
+
+                // -------------------------------------------------
+                // E. NEW_MA
+                //
+                // Present only when REQ_SHORTEN_MA = 1
+                // -------------------------------------------------
+
+                if (maDecodeOK)
+                {
+                    if (maReqShortenMA == 1)
+                    {
+                        maNewMA =
+                            readMAField("NEW_MA", 16);
+                    }
+                    else
+                    {
+                        qDebug() << "[MA] NEW_MA absent.";
+                    }
+                }
+
+                // -------------------------------------------------
+                // F. TRAIN LENGTH INFORMATION STATUS
+                // -------------------------------------------------
+
+                maTrainLengthInfoStatus =
+                    readMAField("TRN_LEN_INFO_STS", 1);
+
+                // -------------------------------------------------
+                // G. CONDITIONAL TRAIN LENGTH INFORMATION
+                //
+                // Present only when TRN_LEN_INFO_STS = 1
+                // -------------------------------------------------
+
+                if (maDecodeOK)
+                {
+                    if (maTrainLengthInfoStatus == 1)
+                    {
+                        maTrainLengthInfoType =
+                            readMAField("TRN_LEN_INFO_TYPE", 1);
+
+                        maRefFrameNumTLM =
+                            readMAField("REF_FRAME_NUM_TLM", 17);
+
+                        maRefOffsetIntTLM =
+                            readMAField("REF_OFFSET_INT_TLM", 8);
+                    }
+                    else
+                    {
+                        qDebug() << "[MA] Train length information absent.";
+                    }
+                }
+
+                // -------------------------------------------------
+                // H. NEXT STATION COMMUNICATION
+                // -------------------------------------------------
+
+                maNextStationComm =
+                    readMAField("NEXT_STN_COMM", 1);
+
+                // -------------------------------------------------
+                // I. CONDITIONAL APPROACHING STATION ID
+                //
+                // Present only when NEXT_STN_COMM = 1
+                // -------------------------------------------------
+
+                if (maDecodeOK)
+                {
+                    if (maNextStationComm == 1)
+                    {
+                        maApprStationILCIBSID =
+                            readMAField("APPR_STN_ILC_IBS_ID", 16);
+                    }
+                    else
+                    {
+                        qDebug() << "[MA] APPR_STN_ILC_IBS_ID absent.";
+                    }
+                }
+
+                // -------------------------------------------------
+                // J. MA DECODE RESULT
+                // -------------------------------------------------
+
+                qDebug() << "\n---------- MA DECODED VALUES ----------";
+
+                if (maDecodeOK)
+                {
+                    qDebug() << "FRAME_OFFSET:" << maFrameOffset;
+                    qDebug() << "DEST_LOCO_SOS:" << maDestLocoSOS;
+                    qDebug() << "TRAIN_SECTION_TYPE:"
+                             << maTrainSectionType;
+
+                    qDebug() << "CUR_SIG_INFO:" << maCurSigInfo;
+                    qDebug() << "CUR_SIG_ASPECT:" << maCurSigAspect;
+                    qDebug() << "NEXT_SIG_ASPECT:" << maNextSigAspect;
+
+                    qDebug() << "APPR_SIG_DIST:" << maApprSigDist;
+                    qDebug() << "AUTHORITY_TYPE:" << maAuthorityType;
+
+                    if (maAuthorityType == 1)
+                    {
+                        qDebug() << "AUTHORIZED_SPEED:"
+                                 << maAuthorizedSpeed;
+                    }
+                    else
+                    {
+                        qDebug() << "AUTHORIZED_SPEED: ABSENT";
+                    }
+
+                    qDebug() << "MA_W_R_T_SIG:" << maWRTSignal;
+                    qDebug() << "REQ_SHORTEN_MA:" << maReqShortenMA;
+
+                    if (maReqShortenMA == 1)
+                    {
+                        qDebug() << "NEW_MA:" << maNewMA;
+                    }
+                    else
+                    {
+                        qDebug() << "NEW_MA: ABSENT";
+                    }
+
+                    qDebug() << "TRN_LEN_INFO_STS:"
+                             << maTrainLengthInfoStatus;
+
+                    if (maTrainLengthInfoStatus == 1)
+                    {
+                        qDebug() << "TRN_LEN_INFO_TYPE:"
+                                 << maTrainLengthInfoType;
+
+                        qDebug() << "REF_FRAME_NUM_TLM:"
+                                 << maRefFrameNumTLM;
+
+                        qDebug() << "REF_OFFSET_INT_TLM:"
+                                 << maRefOffsetIntTLM;
+                    }
+
+                    qDebug() << "NEXT_STN_COMM:"
+                             << maNextStationComm;
+
+                    if (maNextStationComm == 1)
+                    {
+                        qDebug() << "APPR_STN_ILC_IBS_ID:"
+                                 << maApprStationILCIBSID;
+                    }
+
+                    qDebug() << "MA START BIT:" << subPktStartBit;
+                    qDebug() << "MA CURRENT BIT INDEX:" << idx;
+                    qDebug() << "MA DECLARED END BIT:" << subPktEndBit;
+
+                    // ---------------------------------------------
+                    // K. MA SUBPACKET BYTE ALIGNMENT
+                    //
+                    // Remaining bits belong to MA subpacket
+                    // alignment padding.
+                    // ---------------------------------------------
+
+                    const int maPaddingBits =
+                        subPktEndBit - idx;
+
+                    if (maPaddingBits >= 0)
+                    {
+                        qDebug() << "MA ALIGNMENT PADDING BITS:"
+                                 << maPaddingBits;
+
+                        if (maPaddingBits > 0)
+                        {
+                            idx = subPktEndBit;
+                        }
+                    }
+                    else
+                    {
+                        qWarning() << "[MA] Decoded fields exceed"
+                                   << "declared MA subpacket length.";
+                    }
+
+                    qDebug() << "MA FINAL BIT INDEX:" << idx;
+                }
+                else
+                {
+                    qWarning() << "[MA] Decoding failed."
+                               << "Check the MA field offsets and subpacket length.";
+                }
+            }
+            else
+            {
+                qWarning() << "[Station Regular] First subpacket is not MA."
+                           << "SUB_PKT_TYPE:" << subPktType;
+
+                qWarning() << "This version currently decodes MA only.";
+            }
+
+            // -------------------------------------------------
+            // 13.6 REMAINING RADIO PACKET DATA
+            // -------------------------------------------------
+
+            qDebug() << "\n---------- REMAINING RADIO DATA ----------";
+
+            qDebug() << "Current Bit Index:" << idx;
+            qDebug() << "Radio Packet End Bit:" << packetEndBit;
+            qDebug() << "Remaining Radio Packet Bits:"
+                     << packetEndBit - idx;
+
+            if (idx < packetEndBit)
+            {
+                qDebug() << "Remaining Radio Data:"
+                         << (packetEndBit - idx) << "bits";
+
+                qDebug() << "Remaining Radio Data (Hex):"
+                         << txBuffer.mid(idx / 8).toHex(' ').toUpper();
+            }
+        }
+
+        qDebug() << "\n========== STATION REGULAR DECODING COMPLETED ==========";
     }
+
+    // =========================================================
+    // 14. OTHER / UNKNOWN PACKET TYPES
+    // =========================================================
+
+    else
+    {
+        m_strLastPkt = "S -> Unknown Radio Packet";
+
+        qWarning() << "[Radio] Unknown PKT_TYPE:"
+                   << QString("0x%1")
+                          .arg(pkt_type, 1, 16, QChar('0'))
+                          .toUpper();
+
+        qWarning() << "[Radio] First radio payload byte:"
+                   << (txBuffer.isEmpty()
+                           ? QString("EMPTY")
+                           : QString("0x%1")
+                                 .arg(static_cast<quint8>(txBuffer[0]),
+                                      2, 16, QChar('0'))
+                                 .toUpper());
+    }
+
+    // =========================================================
+    // 15. STATION LOG FILE
+    // =========================================================
 
     if (m_pcStationLogFile.isOpen())
     {
         QTextStream write(&m_pcStationLogFile);
 
-        write << "---- Authority Packet Received:------ " << "\n";
+        write << "\n========== NMS MESSAGE RECEIVED ==========\n";
 
-        write << "  StartFrame: " << QString("0x%1").arg(m_stHeader.usStartFrame, 4, 16, QChar('0')).toUpper()<< "\n"
-              << "  MsgType: " << QString("0x%1").arg(m_stHeader.ucMsgType, 2, 16, QChar('0')).toUpper()<< "\n"
-              << "  MsgLength: " << m_stHeader.usMsgLength<< "\n"
-              << "  MsgSeq:" << m_stHeader.usMsgSeq<< "\n"
-              << "  KavachID: " << m_stHeader.usStatKavachID<< "\n"
-              << "  NMSID: " << m_stHeader.usNMSID << "\n"
-              << "  version   : " << m_stHeader.ucVersion << "\n"
-              << "  Date: " << m_stHeader.ucDate << "\n"
-              << "  Time: " << m_stHeader.ucTime << "\n"
-              << "  Nma Active Radio: " << m_stHeader.ucRadioType << "\n"
-              << "  SOF_tx_Byte1: " << m_stHeader.ucSOF1 << "\n"
-              << "  SOF_tx_Byte2: " << m_stHeader.ucSOF2 << "\n"
+        write << "StartFrame: "
+              << QString("0x%1")
+                     .arg(m_stHeader.usStartFrame, 4, 16, QChar('0'))
+                     .toUpper() << "\n";
 
-              << "  pkt_type: " << pkt_type<< "\n"
-              << "  pkt_length: " << pkt_length<< "\n"
-              << "  frame_num: " << frame_num<< "\n"
-              << "  uiSrc_Stn_ILC_IBS_ID: " << uiSrc_Stn_ILC_IBS_ID<< "\n"
-              << "  uiSrc_STn_ILC_IBS_Ver: " << uiSrc_STn_ILC_IBS_Ver<< "\n"
-              << "  uiStn_ILC_IBS_Loc: " << uiStn_ILC_IBS_Loc<< "\n"
-              << "  uiDest_Loco_ID: " << uiDest_Loco_ID<< "\n"
-              << "  uiAlotUpLinkFreq: " << uiAlotUpLinkFreq<< "\n"
-              << "  uiAlotDownLinkFreq: " << uiAlotDownLinkFreq<< "\n"
-              << "  uiAlotTDMA_Timeslots: " << uiAlotTDMA_Timeslots << "\n"
-              << "  uiStnRndNum: " << uiStnRndNum<< "\n"
-              << "  uiStn_TDMA: " << uiStn_TDMA<< "\n"
-              << "  uiMACCode:" <<uiMACCode<< "\n"
-              << "  CRC: " << crc << "\n";
+        write << "MsgType: "
+              << QString("0x%1")
+                     .arg(static_cast<int>(m_stHeader.ucMsgType),
+                          2, 16, QChar('0'))
+                     .toUpper() << "\n";
 
-        write << "----------------------------------------------------------\n";
+        write << "MsgLength: "
+              << m_stHeader.usMsgLength << "\n";
 
-        write.flush();   // ensures it’s written immediately
+        write << "MsgSeq: "
+              << m_stHeader.usMsgSeq << "\n";
+
+        write << "KavachID: "
+              << m_stHeader.usStatKavachID << "\n";
+
+        write << "NMSID: "
+              << m_stHeader.usNMSID << "\n";
+
+        write << "Radio Payload Length: "
+              << payloadLen << "\n";
+
+        write << "Radio Payload: "
+              << txBuffer.toHex(' ').toUpper() << "\n";
+
+        write << "PKT_TYPE: "
+              << pkt_type << "\n";
+
+        write << "PKT_LENGTH: "
+              << pkt_length << "\n";
+
+        write << "FRAME_NUM: "
+              << frame_num << "\n";
+
+        write << "SOURCE_STN_ILC_IBS_ID: "
+              << uiSrc_Stn_ILC_IBS_ID << "\n";
+
+        write << "SOURCE_STN_ILC_IBS_VERSION: "
+              << uiSrc_STn_ILC_IBS_Ver << "\n";
+
+        write << "DEST_LOCO_ID: "
+              << uiDest_Loco_ID << "\n";
+
+        write << "REF_PROF_ID: "
+              << uiRefProfID << "\n";
+
+        write << "LAST_REF_RFID: "
+              << uiLastRefRFID << "\n";
+
+        write << "DIST_PKT_START: "
+              << uiDistPktStart << "\n";
+
+        write << "PKT_DIR: "
+              << uiPktDir << "\n";
+
+        write << "PADDING: "
+              << uiRegularPadding << "\n";
+
+        write << "Outer CRC: "
+              << QString("0x%1")
+                     .arg(outerCRC, 8, 16, QChar('0'))
+                     .toUpper() << "\n";
+
+        write << "Last Packet: "
+              << m_strLastPkt << "\n";
+
+        write << "==========================================\n";
+
+        write.flush();
     }
     else
     {
         qWarning() << "Station log file not open!";
     }
 
+    qDebug() << "========== NMS PACKET PROCESSING COMPLETED ==========";
 }
-
-// void nmsMainWindow::ProcessStationFaultPkt(QByteArray datagram)
-// {
-//     qDebug() << "================================================";
-//     qDebug() << "[FaultPkt] RX:"
-//              << datagram.toHex(' ').toUpper();
-
-//     quint16 startFrame =
-//         (static_cast<quint16>(
-//              static_cast<quint8>(datagram[0])) << 8) |
-//         static_cast<quint16>(
-//             static_cast<quint8>(datagram[1]));
-
-//     // Message Sequence
-//     quint16 msgSeq =
-//         (static_cast<quint16>(static_cast<quint8>(datagram[5])) << 8) |
-//         static_cast<quint16>(static_cast<quint8>(datagram[6]));
-
-//     // KAVACH ID - 3 bytes
-//     quint32 kavachID =
-//         (static_cast<quint32>(static_cast<quint8>(datagram[7])) << 16) |
-//         (static_cast<quint32>(static_cast<quint8>(datagram[8])) << 8) |
-//         static_cast<quint32>(static_cast<quint8>(datagram[9]));
-
-//     // NMS ID
-//     quint16 nmsID =
-//         (static_cast<quint16>(static_cast<quint8>(datagram[10])) << 8) |
-//         static_cast<quint16>(static_cast<quint8>(datagram[11]));
-
-//     // KAVACH Type
-//     quint8 kavachType =
-//         static_cast<quint8>(datagram[19]);
-
-//     // Total Faults
-//     quint8 totalFaults =
-//         static_cast<quint8>(datagram[20]);
-
-//     qDebug() << "[FaultPkt] MsgSeq:"
-//              << msgSeq;
-
-//     qDebug() << "[FaultPkt] KAVACH ID:"
-//              << QString("0x%1")
-//                     .arg(kavachID, 6, 16, QChar('0'))
-//                     .toUpper();
-
-//     qDebug() << "[FaultPkt] NMS ID:"
-//              << QString("0x%1")
-//                     .arg(nmsID, 4, 16, QChar('0'))
-//                     .toUpper();
-
-//     qDebug() << "[FaultPkt] KavachType:"
-//              << QString("0x%1")
-//                     .arg(kavachType, 2, 16, QChar('0'))
-//                     .toUpper();
-
-//     qDebug() << "[FaultPkt] TotalFaults:"
-//              << totalFaults;
-
-//     //======================================================================
-//     // Create / update packet structure
-//     //======================================================================
-
-//     delete m_pcFaultpkt;
-//     m_pcFaultpkt = new stStationFaults();
-
-//     memset(m_pcFaultpkt, 0, sizeof(stStationFaults));
-
-//     // Copy received packet into structure
-//     memcpy(m_pcFaultpkt,
-//            datagram.constData(),
-//            qMin(datagram.size(),
-//                 static_cast<int>(sizeof(stStationFaults))));
-
-//     // Store correctly parsed values
-//     m_pcFaultpkt->usMsgSeq = msgSeq;
-//     m_pcFaultpkt->ucKavachSubsysID = kavachID;
-//     m_pcFaultpkt->usNMSID = nmsID;
-//     m_pcFaultpkt->ucKavachType = kavachType;
-//     m_pcFaultpkt->ucTotalFaultsCode = totalFaults;
-
-//     //======================================================================
-//     // Fault lists for DB
-//     //======================================================================
-
-//     QStringList strLstFaultPrompt;
-//     QStringList strLstFaultType;
-//     QStringList strLstFaultCode;
-//     QStringList strLstModule;
-
-//     //======================================================================
-//     // Parse the received fault data
-//     //======================================================================
-
-//     const int faultStart = 21;
-//     const int crcSize = 4;
-//     const int faultDataEnd = datagram.size() - crcSize;
-
-//     const int faultEntrySize = 4;
-
-//     for (int i = 0;
-//          i < totalFaults &&
-//          (faultStart + (i * faultEntrySize) + faultEntrySize) <= faultDataEnd;
-//          ++i)
-//     {
-//         int offset =
-//             faultStart + (i * faultEntrySize);
-
-//         quint32 faultValue =
-//             (static_cast<quint32>(
-//                  static_cast<quint8>(datagram[offset])) << 24) |
-//             (static_cast<quint32>(
-//                  static_cast<quint8>(datagram[offset + 1])) << 16) |
-//             (static_cast<quint32>(
-//                  static_cast<quint8>(datagram[offset + 2])) << 8) |
-//             static_cast<quint32>(
-//                 static_cast<quint8>(datagram[offset + 3]));
-
-//         qDebug() << "[FaultPkt] Fault[" << i << "]:"
-//                  << QString("0x%1")
-//                         .arg(faultValue, 8, 16, QChar('0'))
-//                         .toUpper();
-
-//         strLstModule.append("0x00");
-//         strLstFaultType.append("0x00");
-
-//         strLstFaultCode.append(
-//             QString("0x%1")
-//                 .arg(faultValue, 8, 16, QChar('0'))
-//                 .toUpper());
-
-//         strLstFaultPrompt.append(
-//             QString("Fault 0x%1")
-//                 .arg(faultValue, 8, 16, QChar('0'))
-//                 .toUpper());
-//     }
-
-//     //======================================================================
-//     // ACK
-//     //======================================================================
-
-//     qDebug() << "[FaultAck] Preparing ACK"
-//              << "Seq:" << msgSeq
-//              << "NMSID:" << nmsID
-//              << "KavachID:" << kavachID
-//              << "KavachType:"
-//              << QString("0x%1")
-//                     .arg(kavachType, 2, 16, QChar('0'))
-//                     .toUpper();
-
-//     SendFaultPktAck(
-//         QHostAddress(m_strStnSenderIP),
-//         m_usStnSenderPort,
-//         msgSeq,
-//         nmsID,
-//         kavachID,
-//         kavachType,startFrame
-//         );
-
-//     qDebug() << "[FaultAck] SendFaultPktAck() completed";
-
-//     //======================================================================
-//     // DB
-//     //======================================================================
-
-//     emit SigStnFaultPktInserttoDB(
-//         m_pcFaultpkt,
-//         strLstModule,
-//         strLstFaultType,
-//         strLstFaultCode,
-//         strLstFaultPrompt);
-
-//     qDebug() << "[FaultPkt] Database signal emitted";
-
-//     //======================================================================
-//     // Completed
-//     //======================================================================
-
-//     qDebug() << "[FaultPkt] Processing completed";
-//     qDebug() << "================================================";
-// }
 
 void nmsMainWindow::ProcessStationFaultPkt(QByteArray datagram)
 {
@@ -1590,7 +3229,10 @@ void nmsMainWindow::InitUDP()
     connect(m_pcUDPServer->m_pcKavachPktHndlr,SIGNAL(SigPreviousFaultInfo()),
             this,SLOT(SlotPreviousFaultInfo()));
 
-    connect(this,SIGNAL(SigSendAckNMStoKavach(QHostAddress, quint16,stNMStoKavach*)),
+    // connect(this,SIGNAL(SigSendAckNMStoKavach(QHostAddress, quint16,stNMStoKavach*)),
+    //         m_pcUDPServer,SLOT(SlotSendAckEventLoggertoKavach(QHostAddress, quint16,stNMStoKavach*)));  //commented
+
+    connect(this,SIGNAL(SigSendAckEVLtoKavach(QHostAddress, quint16,stNMStoKavach*)),
             m_pcUDPServer,SLOT(SlotSendAckEventLoggertoKavach(QHostAddress, quint16,stNMStoKavach*)));
 
     connect(m_pcDataloggps, SIGNAL(gpsUTCReady(QDateTime)),
@@ -2452,76 +4094,21 @@ void nmsMainWindow::SlotNewFaultPacket(QHostAddress senderIP, quint16 senderPort
         qDebug()<<" Invalid Message Type : ";
     }
 
-    else if (ucMsgTyp == 0x18)                 // OnBoard Packet
-    {
-        qInfo() << "[GSM Relay] 0x18 OnBoard packet received"
-                << "SIZE:" << datagram.size()
-                << "HEX:" << datagram.toHex(' ').toUpper();
-
-        qInfo() << "[GSM Relay] m_pcKMS pointer:"
-                << static_cast<void *>(m_pcKMS);
-
-        if (m_pcKMS == nullptr)
-        {
-            qCritical() << "[GSM Relay] ERROR: m_pcKMS is NULL";
-        }
-        else
-        {
-            qInfo() << "[GSM Relay] Calling SendUDPViaGSM()";
-
-            bool sent = m_pcKMS->SendUDPViaGSM(
-                datagram,
-                m_strRelayIP,
-                m_usRelayPort);
-
-            qInfo() << "[GSM Relay] SendUDPViaGSM returned:"
-                    << sent;
-        }
-
-
-        // SendAckNMStoSKavach(senderIP, senderPort);
-
-        ProcessOnBoardHealthPkt(datagram);
-    }
-
-    else if(ucMsgTyp == 0x17)
+    else if(ucMsgTyp == 0x11)
     {
         ForwardToNMS(datagram);
-        // SendAckNMStoSKavach(senderIP, senderPort);
-        ProcessStationHealthPkt(datagram);
+        ProcessAccessAuthorityPacket(datagram);
+
+
+        qDebug()<<"Send Ack IP  and Port : "<<senderIP<<senderPort;
     }
-    else if (ucMsgTyp == 0x19)
+
+    else if(ucMsgTyp == 0x12)
     {
-        qInfo() << "[GSM Relay] 0x19 OnBoard Fault Packet received"
-                << "SIZE:" << datagram.size()
-                << "HEX:" << datagram.toHex(' ').toUpper();
-
-        qInfo() << "[GSM Relay] m_pcKMS pointer:"
-                << static_cast<void *>(m_pcKMS);
-
-        if (m_pcKMS == nullptr)
-        {
-            qCritical() << "[GSM Relay] ERROR: m_pcKMS is NULL";
-        }
-        else
-        {
-            qInfo() << "[GSM Relay] Calling SendUDPViaGSM()";
-
-            bool sent = m_pcKMS->SendUDPViaGSM(
-                datagram,
-                m_strRelayIP,
-                m_usRelayPort);
-
-            qInfo() << "[GSM Relay] SendUDPViaGSM returned:"
-                    << sent;
-        }
-
-        // IMPORTANT:
-        // Process packet FIRST.
-        // ACK will be generated inside ProcessStationFaultPkt()
-        // only after all validations are successful.
         ForwardToNMS(datagram);
-        ProcessStationFaultPkt(datagram);
+        ProcessLocoKavachPositionInfo(datagram);
+        //    SendAckNMStoKavach(senderIP,senderPort);
+
     }
 
     else if(ucMsgTyp == 0x13)
@@ -2530,15 +4117,38 @@ void nmsMainWindow::SlotNewFaultPacket(QHostAddress senderIP, quint16 senderPort
         //  SendAckNMStoSKavach(senderIP,senderPort);
         ProcessTSRMSMessagePkt(datagram);
     }
-    else if(ucMsgTyp == 0x20)
+
+    else if (ucMsgTyp == 0x14)
     {
+        ForwardToNMS(datagram);
+        //    SendAckNMStoKavach(senderIP, senderPort);
+        ProcessS2SPackets(datagram);
 
-        qInfo() << "[GSM Relay] 0x20 OnBoard packet received"
-                << "SIZE:" << datagram.size()
-                << "HEX:" << datagram.toHex(' ').toUpper();
+    }
 
-        qInfo() << "[GSM Relay] m_pcKMS pointer:"
-                << static_cast<void *>(m_pcKMS);
+    else if (ucMsgTyp == 0x15)
+    {
+        ForwardToNMS(datagram);
+        //   SendAckNMStoKavach(senderIP, senderPort);
+        ProcessFieldInputmessage(senderIP,datagram);
+    }
+
+    else if (ucMsgTyp == 0x16)
+    {
+        ForwardToNMS(datagram);
+        //   SendAckNMStoKavach(senderIP, senderPort);
+        ProcessFieldEventMessage(datagram);
+    }
+
+    else if(ucMsgTyp == 0x17)
+    {
+        ForwardToNMS(datagram);
+        // SendAckNMStoSKavach(senderIP, senderPort);
+        ProcessStationHealthPkt(datagram);
+    }
+
+    else if (ucMsgTyp == 0x18)                 // OnBoard Packet
+    {
 
         if (m_pcKMS == nullptr)
         {
@@ -2556,28 +4166,50 @@ void nmsMainWindow::SlotNewFaultPacket(QHostAddress senderIP, quint16 senderPort
             qInfo() << "[GSM Relay] SendUDPViaGSM returned:"
                     << sent;
         }
-        // SendAckNMStoKavach(senderIP, senderPort);
+
+        ProcessOnBoardHealthPkt(datagram);
+    }
+
+
+    else if (ucMsgTyp == 0x19)
+    {
+
+        if (m_pcKMS == nullptr)
+        {
+            qCritical() << "[GSM Relay] ERROR: m_pcKMS is NULL";
+        }
+        else
+        {
+            qInfo() << "[GSM Relay] Calling SendUDPViaGSM()";
+
+            bool sent = m_pcKMS->SendUDPViaGSM(
+                datagram,
+                m_strRelayIP,
+                m_usRelayPort);
+
+        }
+
+        ForwardToNMS(datagram);
+        ProcessStationFaultPkt(datagram);
+    }
+
+    else if(ucMsgTyp == 0x20)
+    {
+
+        if (m_pcKMS == nullptr)
+        {
+            qCritical() << "[GSM Relay] ERROR: m_pcKMS is NULL";
+        }
+        else
+        {
+
+          bool sent = m_pcKMS->SendUDPViaGSM(
+                               datagram,
+                               m_strRelayIP,
+                               m_usRelayPort);
+
+        }
         ProcessLocoRSSIMessagePkt(datagram);
-
-    }
-
-    else if(ucMsgTyp == 0x1D)
-    {
-        //  SendAckNMStoKavach(senderIP, senderPort);
-        ProcessOnBoardEventMsg(datagram);
-
-    }
-    else if(ucMsgTyp == 0x1E)
-    {
-        //  SendAckNMStoKavach(senderIP, senderPort);
-        ProcessOnBoardBrakeEventMsg(datagram);
-
-    }
-    else if(ucMsgTyp == 0x22)
-    {
-        //   SendAckNMStoKavach(senderIP, senderPort);
-        ProcessOnBoardHealthStsMsg(datagram);
-
     }
 
     else if(ucMsgTyp == 0x21)
@@ -2587,54 +4219,42 @@ void nmsMainWindow::SlotNewFaultPacket(QHostAddress senderIP, quint16 senderPort
         ProcessStationRSSIMessagePkt(datagram);
     }
 
+    else if(ucMsgTyp == 0x22)
+    {
+        ProcessOnBoardHealthStsMsg(datagram);
+    }
+
+    else if(ucMsgTyp == 0x23)
+    {
+      //  ForwardToNMS(datagram);
+        //   SendAckNMStoKavach(senderIP, senderPort);
+        ProcessOnboardKavachRFIDTagMessage(datagram);
+    }
+
+    else if(ucMsgTyp == 0x24)
+    {
+      //  ForwardToNMS(datagram);
+        //   SendAckNMStoKavach(senderIP, senderPort);
+        ProcessVCOperationalInfoMessage(datagram);
+    }
+
     else if(ucMsgTyp == 0x1A)
     {
         //    SendAckNMStoKavach(senderIP, senderPort);
         ProcessStationKavachSysSts(datagram);
     }
 
-    else if(ucMsgTyp == 0x11)
+    else if(ucMsgTyp == 0x1D)
     {
-        ForwardToNMS(datagram);
-        //    SendAckNMStoKavach(senderIP, senderPort);
-        ProcessAccessAuthorityPacket(datagram);
-        qDebug()<<"Send Ack IP  and Port : "<<senderIP<<senderPort;
+        //  SendAckNMStoKavach(senderIP, senderPort);
+        ProcessOnBoardEventMsg(datagram);
+    }
 
-        QString strData = NULL;
-        for (char byte : datagram)
-        {
-            strData.append(QString::asprintf("%02X", static_cast<unsigned char>(byte)));
-        }
-        QTextStream write(&m_pcStationLogFile);
-        write << QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss") << " - "
-              << strData << "\n";
-    }
-    else if(ucMsgTyp == 0x12)
+    else if(ucMsgTyp == 0x1E)
     {
-        ForwardToNMS(datagram);
-        //    SendAckNMStoKavach(senderIP,senderPort);
-        SlotUpadateSchematic(senderIP,senderPort,datagram);
+      ProcessOnBoardBrakeEventMsg(datagram);
+    }
 
-    }
-    else if (ucMsgTyp == 0x14)
-    {
-        ForwardToNMS(datagram);
-        //    SendAckNMStoKavach(senderIP, senderPort);
-        ProcessS2SPackets(datagram);
-
-    }
-    else if (ucMsgTyp == 0x15)
-    {
-        ForwardToNMS(datagram);
-        //   SendAckNMStoKavach(senderIP, senderPort);
-        ProcessFieldInputmessage(senderIP,datagram);
-    }
-    else if (ucMsgTyp == 0x16)
-    {
-        ForwardToNMS(datagram);
-        //   SendAckNMStoKavach(senderIP, senderPort);
-        ProcessFieldEventMessage(datagram);
-    }
 }
 
 void nmsMainWindow::SlotPreviousFaultInfo()
@@ -2658,280 +4278,234 @@ void nmsMainWindow::SlottabChanged(int index)
     }
 }
 
-void nmsMainWindow::SlotUpadateSchematic(QHostAddress senderIP, quint16 senderPort, QByteArray datagram)
+void nmsMainWindow::ProcessLocoKavachPositionInfo(QByteArray datagram)
 {
-    QString strIP = senderIP.toString();
-    QString strIPAddr = strIP.section("::ffff:",1,1);
+    qDebug()<<"Entered into Loco KAVCAH 4.2 Packet ";
+    m_strLastPkt = "O -> Loco KAVACH Position Information";
 
+    constexpr int MIN_PACKET_SIZE = 26;
 
-    QString strStationName = m_ipToStationMap.value(strIPAddr, nullptr);
-
-    const int headerSize = sizeof(stAccessRequestPkt);
-    const int footerSize = 7;           // 1 byte MA count + 2 bytes Route ID + 4 bytes CRC
-    const int requiredBits = 194;       // Total bits required for decoding fields
-    const int requiredBytes = (requiredBits + 7) / 8;  // ceil(194 / 8) = 25 bytes
-    const int minPacketSize = headerSize + requiredBytes + footerSize;
-
-    if (datagram.size() < minPacketSize)
+    if (datagram.size() < MIN_PACKET_SIZE)
     {
-        qWarning() << "[Schematic] Datagram too short. Received:" << datagram.size()
-        << "Expected minimum:" << minPacketSize;
-        return;
-    }
-    memcpy(&m_stHeader, datagram.constData(), sizeof(m_stHeader));
-
-    m_stHeader.usStartFrame = qFromBigEndian(m_stHeader.usStartFrame);
-    m_stHeader.usMsgLength  = qFromBigEndian(m_stHeader.usMsgLength);
-    m_stHeader.usStatKavachID = qFromBigEndian(m_stHeader.usStatKavachID);
-    m_stHeader.usNMSID      = qFromBigEndian(m_stHeader.usNMSID);
-
-    int offset = sizeof(stAccessRequestPkt);
-    int remaining = datagram.size() - offset;
-    if (remaining < (1 + 2 + 4))
-    {
-        qWarning() << "Packet too short for footer";
+        qWarning() << "[0x12] Datagram too small:" << datagram.size();
         return;
     }
 
-    int txBufferLen = remaining - (1 + 2 + 4);  // subtract footer
-
-    QByteArray txBuffer = datagram.mid(offset, txBufferLen);
-    offset += txBufferLen;
-
-    if (txBuffer.size() < requiredBytes)
-    {
-        qWarning() << "[Schematic] txBuffer too short. Size:" << txBuffer.size()
-        << "Expected at least:" << requiredBytes;
-        return;
-    }
-    QVector<bool> bits;
-    for (const auto &byte : txBuffer)
-    {
-        quint8 ubyte = static_cast<quint8>(byte);
-        for (int b = 7; b >= 0; --b)
-            bits.append((ubyte >> b) & 0x01);
-    }
-    if (bits.size() < requiredBits)
-    {
-        qWarning() << "[Schematic] Not enough bits to decode. Got:" << bits.size()
-        << "Expected:" << requiredBits;
-        return;
-    }
-
-    // Then read footer
-    quint8 maSectionCount = static_cast<quint8>(datagram[offset]);
-    quint16 routeId = qFromBigEndian<quint16>(reinterpret_cast<const uchar *>(datagram.constData() + offset + 1));
-    uint32_t crc = qFromBigEndian<uint32_t>(reinterpret_cast<const uchar *>(datagram.constData() + offset + 3));
+    const uchar *data =
+        reinterpret_cast<const uchar *>(datagram.constData());
 
     int idx = 0;
-    QString strLocoMode = NULL,
-        strEmrgSts = NULL ,
-        strFirmname = NULL,
-        strMsgType  = NULL;
-    uint32_t pkt_type             = ExtractBits(bits, idx, 4);
 
-    uint32_t pkt_length = 0, frame_num = 0, source_loco_id = 0, source_loco_version =0,abs_loco_loc = 0,
-        uil_doubtover = 0, uil_doubtunder = 0, uitrain_int = 0,train_length = 0, train_speed = 0,
-        move_memnt_dir = 0,emergency_status =0, loco_mode = 0, approaching_station_id = 0,
-        last_rfid_tag = 0, uiTag_dup = 0, uiTagLinkInfo = 0,tin_no = 0,uiBreakApplyd = 0,
-        uiNewmaReply = 0,uiLastRefProfNo = 0,uiSigOV = 0,uiInfoAck =0,uiSpare =0,uiLocoHlthSts = 0,
-        longitude = 0,latitude =0,loco_random_rl =0,uiMACCode = 0,uiPktCRC = 0;
+    stLocoKavachPositionInfo stPositionInfo{};
 
-    if(pkt_type == 0xD)
+    // -------------------------------------------------
+    // 1. OUTER HEADER
+    // -------------------------------------------------
+
+    stPositionInfo.usStartFrame =
+        qFromBigEndian<quint16>(data + idx);
+    idx += 2;
+
+    stPositionInfo.ucMsgType = data[idx++];
+
+    stPositionInfo.usMsgLength =
+        qFromBigEndian<quint16>(data + idx);
+    idx += 2;
+
+    stPositionInfo.usMsgSequence =
+        qFromBigEndian<quint16>(data + idx);
+    idx += 2;
+
+    stPositionInfo.usStatKavachID =
+        qFromBigEndian<quint16>(data + idx);
+    idx += 2;
+
+    stPositionInfo.usNMSID =
+        qFromBigEndian<quint16>(data + idx);
+    idx += 2;
+
+    stPositionInfo.ucSystemVersion = data[idx++];
+
+    // -------------------------------------------------
+    // 2. DATE
+    // -------------------------------------------------
+
+    stPositionInfo.ucDay   = data[idx++];
+    stPositionInfo.ucMonth = data[idx++];
+    stPositionInfo.ucYear  = data[idx++];
+
+    // -------------------------------------------------
+    // 3. TIME (IST)
+    // -------------------------------------------------
+
+    stPositionInfo.ucHour   = data[idx++];
+    stPositionInfo.ucMinute = data[idx++];
+    stPositionInfo.ucSecond = data[idx++];
+
+    // -------------------------------------------------
+    // 4. STATION ACTIVE RADIO
+    // -------------------------------------------------
+
+    stPositionInfo.ucStationActiveRadio = data[idx++];
+
+    // -------------------------------------------------
+    // 5. EMBEDDED RADIO SOF
+    // -------------------------------------------------
+
+    quint8 radioSOF1 = data[idx++];
+    quint8 radioSOF2 = data[idx++];
+
+    if (radioSOF1 != 0xA5 || radioSOF2 != 0xC3)
     {
-        m_strLastPkt = "L -> AccReq";
-
-        pkt_length           = ExtractBits(bits, idx, 7);
-        frame_num            = ExtractBits(bits, idx, 17);
-        source_loco_id       = ExtractBits(bits, idx, 20);
-        source_loco_version  = ExtractBits(bits, idx, 3);
-        abs_loco_loc         = ExtractBits(bits, idx, 23);
-        train_length         = ExtractBits(bits, idx, 11);
-        train_speed          = ExtractBits(bits, idx, 9);
-        move_memnt_dir       = ExtractBits(bits, idx, 2);
-        emergency_status     = ExtractBits(bits, idx, 3);
-        loco_mode            = ExtractBits(bits, idx, 4);
-        approaching_station_id = ExtractBits(bits, idx, 16);
-        last_rfid_tag        = ExtractBits(bits, idx, 10);
-        tin_no               = ExtractBits(bits, idx, 8);
-        longitude            = ExtractBits(bits, idx, 21);
-        latitude             = ExtractBits(bits, idx, 20);
-        loco_random_rl       = ExtractBits(bits, idx, 16);
-        uiMACCode            = ExtractBits(bits, idx, 32);
-        uiPktCRC             = ExtractBits(bits, idx, 32);
-
-        // strLocoMode =GetLocoMode(loco_mode);
-        // strEmrgSts = GetEmergencyStatus(emergency_status);
-        if(abs_loco_loc != 0)                                                // TEMPORARY ADD REMOVE LATER
-        {
-            emit SigAccessReqInsertintoDB(m_stHeader,pkt_type,pkt_length,frame_num,source_loco_id,source_loco_version,
-                                          abs_loco_loc,train_length,train_speed,move_memnt_dir,emergency_status,
-                                          loco_mode,approaching_station_id,last_rfid_tag,tin_no,longitude,latitude,
-                                          loco_random_rl,uiMACCode,uiPktCRC,maSectionCount,routeId,crc);
-        }
-        QTextStream write(&m_pcLocoLogFile);
-
-        write << "---- Packet Received: " <<"\n";
-        // << QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss") << " ----\n";
-
-        write << "  StartFrame: " << QString("0x%1").arg(m_stHeader.usStartFrame, 4, 16, QChar('0')).toUpper() << "\n"
-              << "  MsgType: " << QString("0x%1").arg(m_stHeader.ucMsgType, 2, 16, QChar('0')).toUpper() << "\n"
-              << "  MsgLength: " << m_stHeader.usMsgLength << "\n"
-              << "  KavachID: " << m_stHeader.usStatKavachID << "\n"
-              << "  NMSID: " << m_stHeader.usNMSID << "\n"
-              << "  version   : " << m_stHeader.ucVersion << "\n"
-              << "  Date: " << m_stHeader.ucDate << "\n"
-              << "  Time: " << m_stHeader.ucTime << "\n"
-              << "  Nma Active Radio: " << m_stHeader.ucRadioType << "\n"
-              << "  SOF_tx_Byte1: " << m_stHeader.ucSOF1 << "\n"
-              << "  SOF_tx_Byte2: " << m_stHeader.ucSOF2 << "\n"
-              << "  pkt_type: " << pkt_type << "\n"
-              << "  pkt_length: " << pkt_length << "\n"
-              << "  frame_num: " << frame_num << "\n"
-              << "  source_loco_id: " << source_loco_id << "\n"
-              << "  abs_loco_loc: " << abs_loco_loc << "\n"
-              << "  train_length: " << train_length << "\n"
-              << "  train_speed: " << train_speed << "\n"
-              << "  move_dir: " << move_memnt_dir << "\n"
-              << "  LocoMode: " << strLocoMode << "\n"
-              << "  Emergency: " << strEmrgSts << "\n"
-              << "  MA Count: " << (int)maSectionCount << "\n"
-              << "  RouteID: " << routeId<< "\n"
-              << "  CRC: " << crc << "\n";
-
-        write << "----------------------------------------------------------\n";
-
-        write.flush();   // ensures it’s written immediately
-    }
-    else
-    {
-        m_strLastPkt = "L -> LocoReg";
-
-        pkt_length           = ExtractBits(bits, idx, 7);
-        frame_num            = ExtractBits(bits, idx, 17);
-        source_loco_id       = ExtractBits(bits, idx, 20);
-        source_loco_version  = ExtractBits(bits, idx, 3);
-        abs_loco_loc         = ExtractBits(bits, idx, 23);
-
-        uil_doubtover        = ExtractBits(bits, idx, 9);
-        uil_doubtunder       = ExtractBits(bits, idx, 9);
-        uitrain_int          = ExtractBits(bits, idx, 2);
-        train_length         = ExtractBits(bits, idx, 11);
-        train_speed          = ExtractBits(bits, idx, 9);
-        move_memnt_dir       = ExtractBits(bits, idx, 2);
-        emergency_status     = ExtractBits(bits, idx, 3);
-        loco_mode            = ExtractBits(bits, idx, 4);
-        last_rfid_tag        = ExtractBits(bits, idx, 10);
-        uiTag_dup            = ExtractBits(bits, idx, 1);
-        uiTagLinkInfo        = ExtractBits(bits, idx, 3);
-        tin_no               = ExtractBits(bits, idx, 9);
-
-        uiBreakApplyd        = ExtractBits(bits, idx, 3);
-        uiNewmaReply         = ExtractBits(bits, idx, 2);
-        uiLastRefProfNo      = ExtractBits(bits, idx, 4);
-        uiSigOV              = ExtractBits(bits, idx, 1);
-        uiInfoAck            = ExtractBits(bits, idx, 4);
-        uiSpare              = ExtractBits(bits, idx, 2);
-        // uiLocoHlthSts        = ExtractBits(bits, idx, 6);
-        uint8_t ucLocoHlthSts = ExtractBits(bits, idx, 6);  // 6-bit health from frame
-        static uint32_t locoHealthWord = 0;                  // server-side, full 24-bit health
-
-        uint8_t last3 = frame_num & 0x7;  // get last 3 bits of frame_num
-        int groupIndex = -1;
-        if (last3 == 0b001)
-        {
-            groupIndex = 0;
-        }
-        else if (last3 == 0b011)
-        {
-            groupIndex = 1;
-        }
-        else if (last3 == 0b101)
-        {
-            groupIndex = 2;
-        }
-        else if (last3 == 0b111)
-        {
-            groupIndex = 3;
-        }
-        QStringList strlstFaultsMsg;
-        QList<uint16_t> lstFaultsCode;
-
-        if (groupIndex >= 0)
-        {
-            // insert new 6-bit group into 24-bit word
-            locoHealthWord &= ~(0x3F << (groupIndex * 6)); // clear old bits
-            locoHealthWord |= (ucLocoHlthSts & 0x3F) << (groupIndex * 6);
-
-            // Only show **current group** faults
-            for (int bit = 0; bit < 6; ++bit)
-            {
-                if ((ucLocoHlthSts >> bit) & 0x01)
-                {
-                    int faultIndex = groupIndex * 6 + bit;  // global fault number
-                    lstFaultsCode.append(faultIndex+1);
-                    QString desc = GetFaultsCodeDescription(faultIndex + 1);
-                    strlstFaultsMsg.append(desc);
-                    qDebug() << "Active Fault (current group only)" << (faultIndex + 1) << ":" << desc;
-                }
-            }
-        }
-        else
-        {
-            qDebug() << "frame_num:" << frame_num
-                     << "last3:" << QString::number(last3, 2).rightJustified(3, '0')
-                     << "no group selected";
-        }
-        // optional debug
-
-        strMsgType = "Prompts";
-
-        QString timestamp = QDateTime::currentDateTime().toString("dd-MMM-yy hh:mm:ss");
-        strFirmname = m_pcDBQuery->GetLocoFirmName(source_loco_id);
-
-        QString strFaultsDesc = strlstFaultsMsg.join(",");
-
-        QString mobileNumber = m_pcDBQuery->GetMobileNumberForName(strFirmname);
-
-        if(!strFaultsDesc.isEmpty())
-        {
-            emit SigFaultMsginserttoDB(strMsgType,timestamp,lstFaultsCode,strFirmname,source_loco_id);
-
-            QString strFirmID = strFirmname + ":" + QString::number(source_loco_id);
-
-
-            emit SigSendFaultmessage(strMsgType,timestamp,strFirmID,strFaultsDesc);
-            strMsgType = "SMS";
-            emit SigSMSFaultMsginserttoDB(strMsgType,timestamp, lstFaultsCode,strFirmID);
-
-            if(m_strFaultMsg != strFaultsDesc)
-            {
-                m_strFaultMsg = "\0";
-                m_strFaultMsg.append(strFaultsDesc);
-                SendSMS(mobileNumber,strFaultsDesc);
-            }
-        }
-        else
-        {
-            strFaultsDesc = "No Fault";
-        }
-
-        // strLocoMode =GetLocoMode(loco_mode);
-        // strEmrgSts = GetEmergencyStatus(emergency_status);
-        if(abs_loco_loc != 0)
-        {
-            emit SigLocoRegularInsertintoDB(m_stHeader,pkt_type,pkt_length,frame_num,source_loco_id,source_loco_version,
-                                            abs_loco_loc,uil_doubtover,uil_doubtunder,uitrain_int,train_length,
-                                            train_speed,move_memnt_dir,emergency_status,
-                                            loco_mode,last_rfid_tag,uiTag_dup,uiTagLinkInfo,tin_no,
-                                            uiBreakApplyd,uiNewmaReply,uiLastRefProfNo,uiSigOV,uiInfoAck,
-                                            uiSpare,strFaultsDesc,uiMACCode,uiPktCRC,maSectionCount,routeId,crc);
-        }
+        qWarning() << "[0x12] Invalid Embedded Radio SOF:"
+                   << QString("0x%1 0x%2")
+                          .arg(radioSOF1, 2, 16, QChar('0'))
+                          .arg(radioSOF2, 2, 16, QChar('0'));
+        return;
     }
 
-    int tin = tin_no;        // Extracted from UDP/Kavach packet
-    double absLocMeters = abs_loco_loc;
+    // -------------------------------------------------
+    // 6. EXTRACT EMBEDDED RADIO PACKET LENGTH
+    // -------------------------------------------------
 
+    // Radio packet starts with:
+    // PKT_TYPE   = 4 bits
+    // PKT_LENGTH = 7 bits
+
+    if (idx + 2 > datagram.size() - 5)
+    {
+        qWarning() << "[0x12] Insufficient data for radio header";
+        return;
+    }
+
+    quint16 radioHeader =
+        (static_cast<quint16>(data[idx]) << 8) |
+        static_cast<quint16>(data[idx + 1]);
+
+    quint8 radioPktType = (radioHeader >> 12) & 0x0F;
+
+    quint8 encodedRadioLength = (radioHeader >> 5) & 0x7F;
+
+    // PKT_LENGTH: encoded value 0 = 1 byte, 127 = 128 bytes.
+    int radioPacketLength = encodedRadioLength + 1;
+
+    if (idx + radioPacketLength > datagram.size() - 5)
+    {
+        qWarning() << "[0x12] Invalid embedded radio packet length:"
+                   << radioPacketLength;
+        return;
+    }
+
+    stPositionInfo.arrRadioPacket =
+        datagram.mid(idx, radioPacketLength);
+
+    idx += radioPacketLength;
+
+    // -------------------------------------------------
+    // 7. NUMBER OF MA SECTIONS
+    // -------------------------------------------------
+
+    stPositionInfo.ucNoOfMASections = data[idx++];
+
+    // -------------------------------------------------
+    // 8. ROUTE IDs
+    // -------------------------------------------------
+
+    int routeIDBytes =
+        stPositionInfo.ucNoOfMASections * 2;
+
+    if (idx + routeIDBytes + 4 != datagram.size())
+    {
+        qWarning() << "[0x12] Route ID length mismatch!"
+                   << "MA Count:" << stPositionInfo.ucNoOfMASections
+                   << "Expected Route Bytes:" << routeIDBytes
+                   << "Current Index:" << idx
+                   << "Datagram Size:" << datagram.size();
+
+        return;
+    }
+
+    for (int i = 0; i < stPositionInfo.ucNoOfMASections; ++i)
+    {
+        quint16 routeID =
+            qFromBigEndian<quint16>(data + idx);
+
+        idx += 2;
+
+        stPositionInfo.vecRouteIDs.append(routeID);
+    }
+
+    // -------------------------------------------------
+    // 9. OUTER CRC
+    // -------------------------------------------------
+
+    stPositionInfo.uiCRC =
+        qFromBigEndian<quint32>(data + idx);
+
+    idx += 4;
+
+    // -------------------------------------------------
+    // 10. VALIDATION
+    // -------------------------------------------------
+
+    quint16 expectedMessageLength = datagram.size() - 2;
+
+    qDebug() << "\n========== LOCO KAVACH POSITION INFO (0x12) ==========";
+
+    qDebug() << "Start Frame:" << QString("0x%1").arg(stPositionInfo.usStartFrame, 4, 16, QChar('0'));
+    qDebug() << "Message Type:" << QString("0x%1").arg(stPositionInfo.ucMsgType, 2, 16, QChar('0'));
+    qDebug() << "Message Length:" << stPositionInfo.usMsgLength;
+    qDebug() << "Expected Message Length:" << expectedMessageLength;
+
+    qDebug() << "Message Sequence:" << stPositionInfo.usMsgSequence;
+    qDebug() << "Stationary KAVACH ID:" << stPositionInfo.usStatKavachID;
+    qDebug() << "NMS System ID:" << stPositionInfo.usNMSID;
+    qDebug() << "System Version:" << stPositionInfo.ucSystemVersion;
+
+    qDebug() << "Date:"
+             << stPositionInfo.ucDay << "/"
+             << stPositionInfo.ucMonth << "/"
+             << stPositionInfo.ucYear;
+
+    qDebug() << "Time:"
+             << stPositionInfo.ucHour << ":"
+             << stPositionInfo.ucMinute << ":"
+             << stPositionInfo.ucSecond;
+
+    qDebug() << "Station Active Radio:"
+             << QString("0x%1").arg(stPositionInfo.ucStationActiveRadio, 2, 16, QChar('0'));
+
+    qDebug() << "Radio SOF: A5 C3";
+    qDebug() << "Radio Packet Type:" << radioPktType;
+    qDebug() << "Radio Packet Length:" << radioPacketLength;
+    qDebug() << "Embedded Radio Packet:"
+             << stPositionInfo.arrRadioPacket.toHex(' ').toUpper();
+
+    qDebug() << "Number of MA Sections:"
+             << stPositionInfo.ucNoOfMASections;
+
+    for (int i = 0; i < stPositionInfo.vecRouteIDs.size(); ++i)
+    {
+        qDebug() << "Route ID" << i + 1 << ":"
+                 << stPositionInfo.vecRouteIDs[i];
+    }
+
+    qDebug() << "Outer CRC:"
+             << QString("0x%1").arg(stPositionInfo.uiCRC, 8, 16, QChar('0')).toUpper();
+
+    qDebug() << "Final Index:" << idx;
+    qDebug() << "Datagram Size:" << datagram.size();
+
+    qDebug() << "======================================================";
+
+    // -------------------------------------------------
+    // 11. DATABASE SIGNAL
+    // -------------------------------------------------
+
+    // Create this signal in your header file:
+    // void SigInsertDBLocoKavachPositionInfo(stLocoKavachPositionInfo);
+
+    emit SigInsertDBLocoKavachPositionInfo(stPositionInfo);
 }
 
 uint32_t nmsMainWindow::ExtractBits(const QVector<bool> &bits, int &index, int bitCount)
@@ -3109,6 +4683,12 @@ void nmsMainWindow::InitnmsDBConnections()
 
     connect (this,SIGNAL(SigInsertDBFieldInputEventData(stFieldEventData)),
             m_pcDBQuery,SLOT(SlotInsertDBFieldInputEventData(stFieldEventData)));
+
+    connect (this,SIGNAL(SigInsertDBOnboardKavachRFIDTagMessage(stRFIDTagData)),
+            m_pcDBQuery,SLOT(SlotInsertDBOnboardKavachRFIDTagMessage(stRFIDTagData)));
+
+    connect (this,SIGNAL(SigInsertDBVCOperationalInfoMessage(stVCOperationalInfoMessage)),
+            m_pcDBQuery,SLOT(SlotInsertDBVCOperationalInfoMessage(stVCOperationalInfoMessage)));
 
 }
 
@@ -3304,6 +4884,64 @@ void nmsMainWindow::ForwardViaGSM(const QByteArray &datagram)
         qDebug() << "[GSM Relay] Forwarded via relay"
                  << m_strRelayIP << ":" << m_usRelayPort
                  << "bytes:" << sent;
+}
+
+void nmsMainWindow::SendAckEVLtoKavach(QHostAddress senderIP, quint16 senderPort, quint16 usMsgSeq, quint16 usNMSID, quint32 uiKavachID, quint8 ucKavachType, quint16 usStartFrame)
+{
+    stNMStoKavach *pstAck = new stNMStoKavach;
+    memset(pstAck, 0, sizeof(stNMStoKavach));
+
+    // SOF
+    pstAck->usStartFrame = usStartFrame;
+
+    // Message Type
+    pstAck->ucMsgType = 0x1F;
+
+    // Message Sequence
+    pstAck->usMsgSeq = qToBigEndian(usMsgSeq);
+
+    // NMS System ID
+    pstAck->usNMSSystemID = qToBigEndian(usNMSID);
+
+    // KAVACH Subsystem ID: Always 3 bytes
+    pstAck->ucKavachSubsysID[0] =
+        (uiKavachID >> 16) & 0xFF;
+
+    pstAck->ucKavachSubsysID[1] =
+        (uiKavachID >> 8) & 0xFF;
+
+    pstAck->ucKavachSubsysID[2] =
+        uiKavachID & 0xFF;
+
+    // KAVACH Type
+    pstAck->ucKavachType = ucKavachType;
+
+    // Message Length
+    quint16 msgLength = sizeof(stNMStoKavach) - 2;
+    pstAck->usmsgLength = qToBigEndian(msgLength);
+
+
+    const quint8 *pData =
+        reinterpret_cast<const quint8 *>(pstAck);
+
+    quint32 crcLength =
+        sizeof(stNMStoKavach) - 2 - sizeof(quint32);
+
+    quint32 crc =
+        CalculateCRC32(crcLength, pData + 2);
+
+    pstAck->uiCRC = qToBigEndian(crc);
+
+    qDebug() << "[NMS ACK 0x1F]"
+             << "KAVACH ID:"
+             << QString("0x%1").arg(uiKavachID, 6, 16, QChar('0')).toUpper()
+             << "TX:"
+             << QByteArray(
+                    reinterpret_cast<const char *>(pstAck),
+                    sizeof(stNMStoKavach))
+                    .toHex(' ').toUpper();
+
+    emit SigSendAckEVLtoKavach(senderIP, senderPort, pstAck);
 }
 
 void nmsMainWindow::SendAckNMStoKavach(QHostAddress senderIP, quint16 senderPort)

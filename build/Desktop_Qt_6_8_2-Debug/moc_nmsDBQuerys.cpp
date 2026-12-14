@@ -239,6 +239,11 @@ static constexpr auto qt_meta_stringdata_ZN11nmsDBQuerysE = QtMocHelpers::string
     "SlotInserttoDBFieldStatus",
     "strFieldId",
     "ucStatus",
+    "SlotInsertDBOnboardKavachRFIDTagMessage",
+    "stOnboardKavachRFIDTagMessage",
+    "stRFIDTagData",
+    "SlotInsertDBVCOperationalInfoMessage",
+    "stVCOperationalInfoMessage",
     "SlotInsertRemoteUser",
     "strName",
     "strUName",
@@ -261,7 +266,7 @@ Q_CONSTINIT static const uint qt_meta_data_ZN11nmsDBQuerysE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      55,   14, // methods
+      57,   14, // methods
        0,    0, // properties
        0,    0, // enums/sets
        0,    0, // constructors
@@ -269,63 +274,65 @@ Q_CONSTINIT static const uint qt_meta_data_ZN11nmsDBQuerysE[] = {
        6,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    4,  344,    2, 0x06,    1 /* Public */,
-       9,    4,  353,    2, 0x06,    6 /* Public */,
-      10,    4,  362,    2, 0x06,   11 /* Public */,
-      11,    4,  371,    2, 0x06,   16 /* Public */,
-      12,    4,  380,    2, 0x06,   21 /* Public */,
-      13,    4,  389,    2, 0x06,   26 /* Public */,
+       1,    4,  356,    2, 0x06,    1 /* Public */,
+       9,    4,  365,    2, 0x06,    6 /* Public */,
+      10,    4,  374,    2, 0x06,   11 /* Public */,
+      11,    4,  383,    2, 0x06,   16 /* Public */,
+      12,    4,  392,    2, 0x06,   21 /* Public */,
+      13,    4,  401,    2, 0x06,   26 /* Public */,
 
  // slots: name, argc, parameters, tag, flags, initial metatype offsets
-      15,    3,  398,    2, 0x0a,   31 /* Public */,
-      20,    5,  405,    2, 0x0a,   35 /* Public */,
-      25,    0,  416,    2, 0x0a,   41 /* Public */,
-      26,    0,  417,    2, 0x0a,   42 /* Public */,
-      27,    0,  418,    2, 0x0a,   43 /* Public */,
-      28,    5,  419,    2, 0x0a,   44 /* Public */,
-      36,    5,  430,    2, 0x0a,   50 /* Public */,
-      38,    4,  441,    2, 0x0a,   56 /* Public */,
-      40,    4,  450,    2, 0x0a,   61 /* Public */,
-      43,   23,  459,    2, 0x0a,   66 /* Public */,
-      68,   31,  506,    2, 0x0a,   90 /* Public */,
-      81,   16,  569,    2, 0x0a,  122 /* Public */,
-      93,    9,  602,    2, 0x0a,  139 /* Public */,
-      95,    1,  621,    2, 0x0a,  149 /* Public */,
-      98,    1,  624,    2, 0x0a,  151 /* Public */,
-     101,    1,  627,    2, 0x0a,  153 /* Public */,
-     104,    1,  630,    2, 0x0a,  155 /* Public */,
-     107,    1,  633,    2, 0x0a,  157 /* Public */,
-     110,    1,  636,    2, 0x0a,  159 /* Public */,
-     113,    1,  639,    2, 0x0a,  161 /* Public */,
-     116,    1,  642,    2, 0x0a,  163 /* Public */,
-     119,    2,  645,    2, 0x0a,  165 /* Public */,
-     123,    4,  650,    2, 0x0a,  168 /* Public */,
-     129,    4,  659,    2, 0x0a,  173 /* Public */,
-     134,    2,  668,    2, 0x0a,  178 /* Public */,
-     139,    2,  673,    2, 0x0a,  181 /* Public */,
-     142,    2,  678,    2, 0x0a,  184 /* Public */,
-     145,    2,  683,    2, 0x0a,  187 /* Public */,
-     148,    2,  688,    2, 0x0a,  190 /* Public */,
-     151,    2,  693,    2, 0x0a,  193 /* Public */,
-     154,    2,  698,    2, 0x0a,  196 /* Public */,
-     157,    2,  703,    2, 0x0a,  199 /* Public */,
-     160,    2,  708,    2, 0x0a,  202 /* Public */,
-     163,    2,  713,    2, 0x0a,  205 /* Public */,
-     166,    2,  718,    2, 0x0a,  208 /* Public */,
-     169,    2,  723,    2, 0x0a,  211 /* Public */,
-     172,    1,  728,    2, 0x0a,  214 /* Public */,
-     175,    1,  731,    2, 0x0a,  216 /* Public */,
-     178,    1,  734,    2, 0x0a,  218 /* Public */,
-     181,    1,  737,    2, 0x0a,  220 /* Public */,
-     184,    1,  740,    2, 0x0a,  222 /* Public */,
-     187,    1,  743,    2, 0x0a,  224 /* Public */,
-     190,    4,  746,    2, 0x0a,  226 /* Public */,
-     193,    1,  755,    2, 0x0a,  231 /* Public */,
-     196,    2,  758,    2, 0x0a,  233 /* Public */,
-     199,    4,  763,    2, 0x0a,  236 /* Public */,
-     204,    0,  772,    2, 0x0a,  241 /* Public */,
-     205,    1,  773,    2, 0x0a,  242 /* Public */,
-     207,    1,  776,    2, 0x0a,  244 /* Public */,
+      15,    3,  410,    2, 0x0a,   31 /* Public */,
+      20,    5,  417,    2, 0x0a,   35 /* Public */,
+      25,    0,  428,    2, 0x0a,   41 /* Public */,
+      26,    0,  429,    2, 0x0a,   42 /* Public */,
+      27,    0,  430,    2, 0x0a,   43 /* Public */,
+      28,    5,  431,    2, 0x0a,   44 /* Public */,
+      36,    5,  442,    2, 0x0a,   50 /* Public */,
+      38,    4,  453,    2, 0x0a,   56 /* Public */,
+      40,    4,  462,    2, 0x0a,   61 /* Public */,
+      43,   23,  471,    2, 0x0a,   66 /* Public */,
+      68,   31,  518,    2, 0x0a,   90 /* Public */,
+      81,   16,  581,    2, 0x0a,  122 /* Public */,
+      93,    9,  614,    2, 0x0a,  139 /* Public */,
+      95,    1,  633,    2, 0x0a,  149 /* Public */,
+      98,    1,  636,    2, 0x0a,  151 /* Public */,
+     101,    1,  639,    2, 0x0a,  153 /* Public */,
+     104,    1,  642,    2, 0x0a,  155 /* Public */,
+     107,    1,  645,    2, 0x0a,  157 /* Public */,
+     110,    1,  648,    2, 0x0a,  159 /* Public */,
+     113,    1,  651,    2, 0x0a,  161 /* Public */,
+     116,    1,  654,    2, 0x0a,  163 /* Public */,
+     119,    2,  657,    2, 0x0a,  165 /* Public */,
+     123,    4,  662,    2, 0x0a,  168 /* Public */,
+     129,    4,  671,    2, 0x0a,  173 /* Public */,
+     134,    2,  680,    2, 0x0a,  178 /* Public */,
+     139,    2,  685,    2, 0x0a,  181 /* Public */,
+     142,    2,  690,    2, 0x0a,  184 /* Public */,
+     145,    2,  695,    2, 0x0a,  187 /* Public */,
+     148,    2,  700,    2, 0x0a,  190 /* Public */,
+     151,    2,  705,    2, 0x0a,  193 /* Public */,
+     154,    2,  710,    2, 0x0a,  196 /* Public */,
+     157,    2,  715,    2, 0x0a,  199 /* Public */,
+     160,    2,  720,    2, 0x0a,  202 /* Public */,
+     163,    2,  725,    2, 0x0a,  205 /* Public */,
+     166,    2,  730,    2, 0x0a,  208 /* Public */,
+     169,    2,  735,    2, 0x0a,  211 /* Public */,
+     172,    1,  740,    2, 0x0a,  214 /* Public */,
+     175,    1,  743,    2, 0x0a,  216 /* Public */,
+     178,    1,  746,    2, 0x0a,  218 /* Public */,
+     181,    1,  749,    2, 0x0a,  220 /* Public */,
+     184,    1,  752,    2, 0x0a,  222 /* Public */,
+     187,    1,  755,    2, 0x0a,  224 /* Public */,
+     190,    4,  758,    2, 0x0a,  226 /* Public */,
+     193,    1,  767,    2, 0x0a,  231 /* Public */,
+     196,    2,  770,    2, 0x0a,  233 /* Public */,
+     199,    1,  775,    2, 0x0a,  236 /* Public */,
+     202,    1,  778,    2, 0x0a,  238 /* Public */,
+     204,    4,  781,    2, 0x0a,  240 /* Public */,
+     209,    0,  790,    2, 0x0a,  245 /* Public */,
+     210,    1,  791,    2, 0x0a,  246 /* Public */,
+     212,    1,  794,    2, 0x0a,  248 /* Public */,
 
  // signals: parameters
     QMetaType::Void, 0x80000000 | 3, 0x80000000 | 5, QMetaType::QStringList, QMetaType::QStringList,    4,    6,    7,    8,
@@ -381,10 +388,12 @@ Q_CONSTINIT static const uint qt_meta_data_ZN11nmsDBQuerysE[] = {
     QMetaType::Void, 0x80000000 | 135, 0x80000000 | 5, QMetaType::QByteArray, 0x80000000 | 34,  136,  191,  192,   67,
     QMetaType::Void, 0x80000000 | 194,  195,
     QMetaType::Void, QMetaType::QString, 0x80000000 | 3,  197,  198,
-    QMetaType::Void, QMetaType::QString, QMetaType::QString, QMetaType::QString, QMetaType::Bool,  200,  201,  202,  203,
+    QMetaType::Void, 0x80000000 | 200,  201,
+    QMetaType::Void, 0x80000000 | 203,  201,
+    QMetaType::Void, QMetaType::QString, QMetaType::QString, QMetaType::QString, QMetaType::Bool,  205,  206,  207,  208,
     QMetaType::Void,
-    QMetaType::Void, QMetaType::QString,  206,
-    QMetaType::Void, 0x80000000 | 208,  209,
+    QMetaType::Void, QMetaType::QString,  211,
+    QMetaType::Void, 0x80000000 | 213,  214,
 
        0        // eod
 };
@@ -684,6 +693,12 @@ Q_CONSTINIT const QMetaObject nmsDBQuerys::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         QtPrivate::TypeAndForceComplete<QString, std::false_type>,
         QtPrivate::TypeAndForceComplete<uint8_t, std::false_type>,
+        // method 'SlotInsertDBOnboardKavachRFIDTagMessage'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<stOnboardKavachRFIDTagMessage, std::false_type>,
+        // method 'SlotInsertDBVCOperationalInfoMessage'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<stVCOperationalInfoMessage, std::false_type>,
         // method 'SlotInsertRemoteUser'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         QtPrivate::TypeAndForceComplete<QString, std::false_type>,
@@ -759,10 +774,12 @@ void nmsDBQuerys::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id,
         case 48: _t->SlotInsertDBFieldInputStatus((*reinterpret_cast< std::add_pointer_t<stPacketHeader>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<uint16_t>>(_a[2])),(*reinterpret_cast< std::add_pointer_t<QByteArray>>(_a[3])),(*reinterpret_cast< std::add_pointer_t<uint32_t>>(_a[4]))); break;
         case 49: _t->SlotInsertDBFieldInputEventData((*reinterpret_cast< std::add_pointer_t<stFieldEventData>>(_a[1]))); break;
         case 50: _t->SlotInserttoDBFieldStatus((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<uint8_t>>(_a[2]))); break;
-        case 51: _t->SlotInsertRemoteUser((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[3])),(*reinterpret_cast< std::add_pointer_t<bool>>(_a[4]))); break;
-        case 52: _t->SlotFetchRemoteUsers(); break;
-        case 53: _t->SlotDeleteRemoteUser((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
-        case 54: _t->SlotUpdateRemoteUser((*reinterpret_cast< std::add_pointer_t<QList<QList<QString>>>>(_a[1]))); break;
+        case 51: _t->SlotInsertDBOnboardKavachRFIDTagMessage((*reinterpret_cast< std::add_pointer_t<stOnboardKavachRFIDTagMessage>>(_a[1]))); break;
+        case 52: _t->SlotInsertDBVCOperationalInfoMessage((*reinterpret_cast< std::add_pointer_t<stVCOperationalInfoMessage>>(_a[1]))); break;
+        case 53: _t->SlotInsertRemoteUser((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[3])),(*reinterpret_cast< std::add_pointer_t<bool>>(_a[4]))); break;
+        case 54: _t->SlotFetchRemoteUsers(); break;
+        case 55: _t->SlotDeleteRemoteUser((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        case 56: _t->SlotUpdateRemoteUser((*reinterpret_cast< std::add_pointer_t<QList<QList<QString>>>>(_a[1]))); break;
         default: ;
         }
     }
@@ -982,7 +999,14 @@ void nmsDBQuerys::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id,
                 *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType::fromType< stFieldEventData >(); break;
             }
             break;
-        case 54:
+        case 51:
+            switch (*reinterpret_cast<int*>(_a[1])) {
+            default: *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType(); break;
+            case 0:
+                *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType::fromType< stOnboardKavachRFIDTagMessage >(); break;
+            }
+            break;
+        case 56:
             switch (*reinterpret_cast<int*>(_a[1])) {
             default: *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType(); break;
             case 0:
@@ -1057,14 +1081,14 @@ int nmsDBQuerys::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 55)
+        if (_id < 57)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 55;
+        _id -= 57;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 55)
+        if (_id < 57)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 55;
+        _id -= 57;
     }
     return _id;
 }

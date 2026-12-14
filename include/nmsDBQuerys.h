@@ -123,6 +123,10 @@ public slots:
 
     void SlotInserttoDBFieldStatus(QString strFieldId,uint8_t ucStatus);
 
+    void SlotInsertDBOnboardKavachRFIDTagMessage(stOnboardKavachRFIDTagMessage stRFIDTagData);
+
+    void SlotInsertDBVCOperationalInfoMessage(stVCOperationalInfoMessage stRFIDTagData);
+
    /********* insert Remote users **********/
 
     void SlotInsertRemoteUser(QString strName,QString strUName,QString strPwd,bool bStatus);

@@ -44,20 +44,6 @@ nmsUDPServer::~nmsUDPServer()
     if (m_pcKMSSocket) { m_pcKMSSocket->close(); delete m_pcKMSSocket; }
 }
 
-bool nmsUDPServer::SendPacketViaGSM(const QByteArray &datagram)
-{
-    if (!m_pcKMS)
-    {
-        qCritical() << "[GSM Relay] m_pcKMS is NULL";
-        return false;
-    }
-
-    return m_pcKMS->SendUDPViaGSM(
-        datagram,
-        m_strGSMRelayIP,
-        m_usGSMRelayPort);
-}
-
 void nmsUDPServer::StartKMS()
 {
     qDebug() << "========================================";
@@ -205,47 +191,6 @@ void nmsUDPServer::StationConnStatus()
         }
     }
 }
-
-// void nmsUDPServer::SendSNTPResponse(QUdpSocket *socket,
-//                                     const QHostAddress &clientAddr,
-//                                     quint16 clientPort,
-//                                     const QByteArray &request)
-// {
-//     qDebug() << "[NTP] SendSNTPResponse called";
-//     qDebug() << "[NTP] m_gpsDateTime valid:" << m_gpsDateTime.isValid()
-//              << "value:" << m_gpsDateTime;
-
-//     QByteArray response(48, 0);
-//     response[0] = 0x24;
-//     response[1] = 1;
-//     response[2] = request[2];
-//     response[3] = -6;
-
-//     if (request.size() >= 48) {
-//         for (int i = 0; i < 8; i++)
-//             response[24 + i] = request[40 + i];
-//     }
-
-//     QDateTime gpsTime = m_gpsDateTime.isValid()
-//                             ? m_gpsDateTime
-//                             : QDateTime::currentDateTimeUtc();
-
-//     quint64 unixSec = gpsTime.toSecsSinceEpoch();
-//     quint64 ntpTime = unixSec + 2208988800ULL;
-
-//     qDebug() << "[NTP] Unix seconds:" << unixSec
-//              << "NTP seconds:" << ntpTime
-//              << "Expected year:" << QDateTime::fromSecsSinceEpoch(unixSec).date().year();
-
-//     for (int i = 0; i < 8; i++)
-//         response[32 + i] = (ntpTime >> (56 - i * 8)) & 0xFF;
-
-//     for (int i = 0; i < 8; i++)
-//         response[40 + i] = (ntpTime >> (56 - i * 8)) & 0xFF;
-
-//     socket->writeDatagram(response, clientAddr, clientPort);
-//     qDebug() << "[NTP] Response sent to" << clientAddr;
-// }
 
 void nmsUDPServer::SendSNTPResponse(QUdpSocket *socket,
                                     const QHostAddress &clientAddr,
@@ -585,6 +530,31 @@ void nmsUDPServer::InitKMS()
 
     chanB.usPort =
         vcPort;
+
+    qDebug() << "\n========== KMS MEMORY DEBUG ==========";
+
+    qDebug() << "sizeof(KMSChannelConfig):"
+             << sizeof(KMSChannelConfig);
+
+    qDebug() << "chanB address:"
+             << static_cast<const void *>(&chanB);
+
+    qDebug() << "chanB.strKMSServerIP address:"
+             << static_cast<const void *>(&chanB.strKMSServerIP);
+
+    qDebug() << "kmsServerIP address:"
+             << static_cast<const void *>(&kmsServerIP);
+
+    qDebug() << "kmsServerIP value:"
+             << kmsServerIP;
+
+    qDebug() << "chanB.strLocalIP:"
+             << chanB.strLocalIP;
+
+    qDebug() << "chanB.strVCIP:"
+             << chanB.strVCIP;
+
+    qDebug() << "======================================\n";
 
     chanB.strKMSServerIP =
         kmsServerIP;

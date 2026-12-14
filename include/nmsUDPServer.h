@@ -22,7 +22,6 @@ public:
     EventLoggerKMS   *m_pcKMS;        // created in InitKMS()
     QUdpSocket       *m_pcKMSSocket;  // bound to port 4447
 
-    bool SendPacketViaGSM(const QByteArray &datagram);
     void StartKMS();
 
 signals:

@@ -3,14 +3,13 @@
 
 typedef enum enmpackettype
 {
-    enmReservedPkt = 0b1000,
-    enmStnToOnBoardRegPkt = 0b1001,
-    enmOnBoardToStnRegPkt = 0b1010,
-    enmAccessAuthorityPkt = 0b1011,
-    enmAdditionalEmergencyPkt = 0b1100,
-    enmAccessRequestPkt = 0b1101
-
-}enmPacketType;
+    enmReservedPkt              = 0b1000, // 0x8
+    enmStnToOnBoardRegPkt       = 0b1001, // 0x9
+    enmOnBoardToStnRegPkt       = 0b1010, // 0xA
+    enmAccessAuthorityPkt       = 0b1011, // 0xB
+    enmAdditionalEmergencyPkt   = 0b1100, // 0xC
+    enmAccessRequestPkt         = 0b1101  // 0xD
+} enmPacketType;
 
 typedef enum enmsubpkttype
 {

@@ -146,6 +146,8 @@ EventLoggerKMS::EventLoggerKMS(QObject *parent)
     m_vcLastPort(KMS_UDP_PORT),
     m_bInitDone(false)
 {
+
+
     memset(m_ucKavachUnitID, 0, sizeof(m_ucKavachUnitID));
 
     // Default channel configs (overridden by Init())
@@ -1276,7 +1278,13 @@ void EventLoggerKMS::ProcessOTPSms(const QString &smsText)
                                                 otp);
 
     // Send OTP to VC immediately (< 2000ms requirement)
+    qInfo() << "[KMS] Sending 0x96 OTP packet to VC:"
+            << otpPacket.toHex(' ').toUpper();
+
     ForwardToVC(otpPacket);
+
+    qInfo() << "[KMS] 0x96 OTP packet forwarded to VC, SIM:"
+            << QString::number(simID, 16);
 
     qInfo() << "[KMS] OTP → VC sent, SIM" << QString::number(simID, 16);
 
@@ -1346,7 +1354,8 @@ QByteArray EventLoggerKMS::BuildOTPPacket(quint8        ucKavachUnitType,
 
     AppendCRC32(pkt, crcStart);
 
-    KMS_DBG << "[KMS] Built 0x96 OTP packet:" << pkt.toHex().toUpper();
+    qInfo() << "[KMS] Built 0x96 OTP packet:"
+            << pkt.toHex(' ').toUpper();
     return pkt;
 }
 

@@ -201,6 +201,7 @@ void EventLogger::readGPSData()
             line =
                 line.trimmed();
 
+
             if (line.isEmpty())
                 continue;
 
